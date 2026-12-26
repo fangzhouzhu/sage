@@ -19,7 +19,7 @@ files:
   - "!**/.github/**"
   - "!**/.yarn/**"
   - "!node_modules/@types/**"
-# postinstall selects the binary for the installed Electron ABI.
+# postinstall tests the shipped Node-API SQLite binary under Electron.
 npmRebuild: false
 asar: true
 asarUnpack:

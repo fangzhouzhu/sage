@@ -4,7 +4,7 @@ import type { MessagePatch } from '../../shared/messagePatch'
 import { assertModelAvailable, enabledProfileModels } from '../../shared/modelAvailability';
 import type { ModelMetadataRequest } from '../../shared/modelMetadata';
 import { loadOnlineModelMetadata, readOllamaMetadata } from '../modelMetadata';
-import { ipcMain, shell, dialog, app, clipboard, nativeImage } from "electron";
+import { ipcMain, shell, dialog, app, clipboard, ClipboardItem, nativeImage } from "electron";
 import { searchConversations } from '../conversationSearch';
 import { checkCapability } from '../runtime/capabilities';
 import type { CapabilityKind } from '../../shared/capabilities';
@@ -298,14 +298,14 @@ export function registerAppIpcHandlers(): void {
     return { ok: true, filePath: result.filePath };
   });
 
-  ipcMain.handle("clipboard:writeImage", (_event, dataUrl: string) => {
+  ipcMain.handle("clipboard:writeImage", async (_event, dataUrl: string) => {
     try {
       if (!dataUrl || !dataUrl.startsWith("data:image/")) {
         return { ok: false, reason: "无效的图片数据" };
       }
       const image = nativeImage.createFromDataURL(dataUrl);
       if (image.isEmpty()) return { ok: false, reason: "图片解析失败" };
-      clipboard.writeImage(image);
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })]);
       return { ok: true };
     } catch (error) {
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };

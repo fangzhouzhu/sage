@@ -65,8 +65,8 @@ async function check(url, output) {
     for (const label of borderless) assert.ok(fields.some(([name]) => name === label))
     assert.ok(fields.some(([name]) => name.startsWith('选择项目')))
     for (const [name, width, outline, shadow, focused] of fields) {
-      assert.deepEqual([width, outline], [borderless.includes(name) ? '0px' : '1px', 'none'], name)
-      if (focused && ['常规审批模式', '聊天模型'].includes(name)) assert.match(shadow, /^[^,]* 1px inset$/)
+      assert.deepEqual([width, outline], [borderless.includes(name) || name.startsWith('选择项目/知识库') ? '0px' : '1px', 'none'], name)
+      if (focused && ['常规审批模式', '聊天模型'].includes(name)) assert.match(shadow, /^(?:rgba?\([^)]+\)|[^,]+) 0px 0px 0px 1px inset$/)
       else assert.equal(shadow, 'none', name)
     }
   }

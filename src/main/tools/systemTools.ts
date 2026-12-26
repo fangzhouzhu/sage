@@ -431,7 +431,7 @@ export const unitConvertTool = tool(
 export const clipboardCopyTool = tool(
   async ({ text }) => {
     try {
-      clipboard.writeText(text);
+      await clipboard.writeText(text);
       return `已复制到剪贴板，共 ${text.length} 个字符。`;
     } catch (e: any) {
       return `复制到剪贴板失败：${e.message}`;
