@@ -53,3 +53,17 @@ test('legacy overlap and paragraph boundaries retain source lines',async()=>{
   const chunks=await new TextChunks({chunkSize:6,chunkOverlap:2}).createDocuments(['abcdefgh\n\nxyz'],[{source:'test'}])
   assert.deepEqual(Array.from(chunks,c=>[c.pageContent,c.metadata.loc.lines.from]),[['abcdef',1],['efgh',1],['xyz',3]])
 })
+
+test('outbound task budget preserves objective, decisions, source and paired calls without changing the stored transcript',()=>{
+  const {turnContext} = load('src/main/runtime/modelContext.ts')
+  const goal={role:'user',content:'必须只读，核对来源'}
+  const messages=[{role:'system',content:'rules'},goal,{role:'assistant',tool_calls:[call]},
+    {role:'tool',tool_call_id:'one',content:'x'.repeat(90000)+'\n来源 https://example.org/a\n决定 保留核验记录'}]
+  const view=turnContext(messages,'local',true,tools,8192,goal)
+  assert.equal(messages.at(-1).content.length>90000,true)
+  assert.ok(view.includes(goal))
+  assert.equal(view.at(-2).tool_calls[0].id,view.at(-1).tool_call_id)
+  assert.ok(view.at(-1).content.length<500)
+  assert.match(view.at(-1).content,/来源 https:.*example.org/)
+  assert.match(view.at(-1).content,/保留核验记录/)
+})

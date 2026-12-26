@@ -48,7 +48,10 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
   const handle=(line:string)=>{
     if(!line.startsWith('data:'))return;
     const raw=line.slice(5).trim();if(!raw||raw==='[DONE]')return;
-    const event=JSON.parse(raw);
+    // JSON.parse exceptions can include raw response fragments.
+    let event;
+    try { event = JSON.parse(raw); } catch { throw new Error('ChatGPT 流事件格式无效。'); }
+    if (!event || typeof event.type !== 'string') throw new Error('ChatGPT 流事件格式无效。');
     if (typeof event.delta === 'string' && event.delta.length &&
         /^response\.(output_text|refusal|reasoning_text|reasoning_summary_text|function_call_arguments)\.delta$/.test(event.type)) {
       options.onActivity?.();
@@ -57,13 +60,14 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
     if(event.type==='response.failed'||event.type==='response.incomplete'||event.type==='error')throw new Error('ChatGPT 生成未完成：'+String(event.response?.error?.code??event.code??event.type));
     if(event.type==='response.completed'){
       const result=event.response;
-      if(!result || !Array.isArray(result.output))throw new Error('ChatGPT 返回了无效的完成事件。');
+      if(!result || (result.status && result.status !== 'completed') || !Array.isArray(result.output))throw new Error('ChatGPT 返回了无效的完成事件。');
       const finalText:string[]=[];
       for(const item of result.output){
         if(item.type==='message')for(const part of item.content??[])if(part.type==='output_text'&&typeof part.text==='string') finalText.push(part.text);else if(part.type==='refusal'&&typeof part.refusal==='string')finalText.push(part.refusal);
         if(item.type==='function_call'){
           if(typeof item.call_id!=='string'||!item.call_id||typeof item.name!=='string'||typeof item.arguments!=='string'||calls.some(c=>c.id===item.call_id))throw new Error('ChatGPT 返回了无效的工具调用。');
-          JSON.parse(item.arguments);
+          if (item.status && item.status !== 'completed') throw new Error('ChatGPT 工具调用未完成。');
+          try { JSON.parse(item.arguments); } catch { throw new Error('ChatGPT 工具参数格式无效。'); }
           calls.push({id:item.call_id,type:'function',function:{name:item.name,arguments:item.arguments}});
         }
       }

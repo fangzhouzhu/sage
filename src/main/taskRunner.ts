@@ -27,6 +27,7 @@ import { v4 as uuidv4 } from "uuid";
 import { executeTool, type ToolExecutionOptions } from "./runtime/ToolExecutor";
 
 import { requestApproval } from "./runtime/toolApprovals";
+import { turnContext } from './runtime/modelContext';
 import { commitTasks, loadTaskStore } from './database/tasks';
 import { atomicWriteJson } from "./runtime/persistence";
 import { writeAppLog } from "./runtime/logger";
@@ -197,9 +198,12 @@ async function executeTaskTool(task: Task, name: string, args: unknown, options:
 async function invokeTaskModel(task: Task, options: Parameters<typeof invokeOpenAICompatibleChat>[0]) {
   await waitIfPaused(task);
   try {
-    return await invokeOpenAICompatibleChat(options);
+    const goal = options.messages.find(message => message.role === 'user');
+    const messages = turnContext(options.messages, options.model, options.settings.provider === 'ollama',
+      options.tools, options.maxTokens ?? 8192, goal);
+    return await invokeOpenAICompatibleChat({ ...options, messages });
   } catch (error) {
-    writeAppLog('error', 'task-model', '模型阶段请求失败', { taskId: task.id, phase: task._workflow?.phase, code: (error as { code?: string })?.code, detail: error instanceof Error ? error.message : String(error) });
+    writeAppLog('error', 'task-model', '模型阶段请求失败', { taskId: task.id, phase: task._workflow?.phase, code: (error as { code?: string })?.code });
     throw error;
   }
 }

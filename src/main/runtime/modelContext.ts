@@ -1,3 +1,4 @@
+import { windowSize } from './projectBudget';
 import { hasPlanTurn } from './planReplay';
 import type { CompatibleMessage } from '../openaiCompatible';
 
@@ -8,10 +9,19 @@ export function estimateTokens(value: unknown) {
   return Math.ceil((text.length - wide) / 2.5 + wide * 1.5) + (text.match(/"image_url":null/g)?.length ?? 0) * 4096 + 12;
 }
 
-const important = /不要|不得|禁止|必须|只读|保留|约束|失败|异常|错误|修改|变更|拒绝|取消|目标|要求|error|fail|denied|must|never|do not|constraint/i;
+const important = /来源|证据|决定|结论|https?:\/\/|不要|不得|禁止|必须|只读|保留|约束|失败|异常|错误|修改|变更|拒绝|取消|目标|要求|error|fail|denied|must|never|do not|constraint/i;
 export function constraints(history: { role: string; content: string }[]) {
   return [...new Set(history.filter(m => m.role === 'user').flatMap(m =>
     m.content.split(/\r?\n/).filter(line => important.test(line))))].join('\n');
+}
+
+// Use the project window defaults across tool loops. Keep the source history
+// intact for UI, checkpoint and evidence lookup, compact only the outbound view.
+export function turnContext(messages: CompatibleMessage[], model: string, local: boolean,
+  tools: unknown, output: number, goal: CompatibleMessage | undefined) {
+  if (!goal) return messages;
+  const budget = windowSize({}, model, local) - output - estimateTokens(tools) - 128;
+  return fitContext(messages, goal, budget, '').messages;
 }
 
 export function fitContext(messages: CompatibleMessage[], goal: CompatibleMessage, budget: number, state: string) {

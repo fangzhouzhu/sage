@@ -116,3 +116,9 @@ test('Plan sends original completed Calculator turn only within live account and
     assert.ok(!JSON.stringify(buildPlanBody(model,messages,undefined,ref)).includes('opaque-fixture'))
   assert.equal(buildPlanBody('m',[assistant],undefined,'a').input.length,0)
 })
+test('corrupt responses never expose raw stream fragments or return unfinished calls', async () => {
+  await assert.rejects(readPlanStream(new Response('data: opaque-marker\n')), e=>!String(e).includes('opaque-marker'))
+  await assert.rejects(readPlanStream(SSE([{type:'response.completed',response:{output:[
+    {type:'function_call',name:'calculator',call_id:'x',arguments:'{}',status:'incomplete'}
+  ]}}])), /未完成/)
+})

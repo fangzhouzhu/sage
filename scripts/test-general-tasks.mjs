@@ -302,3 +302,20 @@ test('acceptance checks original task, even if the plan ignores the requested ou
     assert.equal(verification.passed,false)
   }
 })
+
+test('synthetic AI and robotics daily brief searches, reads both sources and persists cited results', async t => {
+  const links = ['https://ai.example.org/news','https://robotics.example.org/update']
+  const facts = ['模型可在本地运行','机器人新增力反馈']
+  const response = facts.map((fact, i) => fact + ' ' + links[i]).join('\n')
+  const result = await runScenario(t, '搜索并整理 AI 和机器人最新动态日报，列出原文链接', n => {
+    if (n === 1) return {content:'TASK_MODE: research\n搜索、读取两篇原文、核查引用并交付日报',toolCalls:[]}
+    if (n === 2) return {content:'',toolCalls:[call('s','web_search',{query:'AI 机器人动态'})]}
+    if (n === 3) return {content:'',toolCalls:links.map((url,i)=>call('source'+i,'fetch_url',{url}))}
+    return {content:response,toolCalls:[]}
+  }, (tool,args) => tool === 'web_search' ? links.join('\n') : page(args.url)+facts[links.indexOf(args.url)])
+  assert.equal(result.task.status,'completed')
+  assert.deepEqual(result.executed.map(([tool])=>tool),['web_search','fetch_url','fetch_url'])
+  const restored = result.createLoader()('src/main/taskRunner.ts').getTask(result.task.id)
+  assert.equal(restored.evidence.length,2)
+  for (const fact of [...facts,...links]) assert.ok(restored.result.includes(fact))
+})
