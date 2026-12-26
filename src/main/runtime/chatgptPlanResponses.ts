@@ -1,20 +1,32 @@
+import { retainTurn, replayTurn } from './planReplay';
 import type { CompatibleMessage, CompatibleToolDefinition, CompatibleResponseMetadata, CompatibleToolCall } from '../openaiCompatible';
 import { fetchModelResponse, ModelTransportError, type ModelRetryNotice } from './modelTransport';
 export const CHATGPT_PLAN_PROVIDER = 'ChatGPT Plan';
 const BASE = 'https://api.openai.com/v1';
 
-export function buildPlanBody(model:string,messages:CompatibleMessage[],tools?:CompatibleToolDefinition[]) {
+export function buildPlanBody(model:string,messages:CompatibleMessage[],tools?:CompatibleToolDefinition[], ref = '') {
   const input:Record<string,unknown>[]=[];
   const instructions=messages.filter(m=>m.role==='system').map(m=>typeof m.content==='string'?m.content:'').filter(Boolean).join('\n\n');
   if(tools?.length) input.push({type:'additional_tools',role:'developer',tools:tools.map(t=>({type:'function',...t.function,strict:false}))});
-  for(const m of messages){
+  const pending = new Set<string>();
+  for(const [index,m] of messages.entries()){
+    if (m.role === 'tool' && !pending.delete(m.tool_call_id ?? '')) continue;
+    if (m.role === 'assistant' && m.tool_calls?.length) {
+      const calls = m.tool_calls;
+      const results = messages.slice(index + 1, index + 1 + calls.length);
+      const ids = new Set(results.filter(r => r.role === 'tool').map(r => r.tool_call_id));
+      if (ids.size !== calls.length || !calls.every(c => ids.has(c.id))) continue;
+      for (const c of calls) pending.add(c.id);
+      const output = replayTurn(ref, model, calls);
+      if (output) { input.push(...output); continue; }
+    }
     if(m.role==='system')continue;
     if(m.role==='tool'){input.push({type:'function_call_output',call_id:m.tool_call_id,output:typeof m.content==='string'?m.content:JSON.stringify(m.content??'')});continue;}
     if(typeof m.content==='string' && m.content)input.push({role:m.role,content:m.content});
     else if(Array.isArray(m.content)&&m.content.length)input.push({role:m.role,content:m.content.map(p=>p.type==='text'?{type:m.role==='assistant'?'output_text':'input_text',text:p.text}:{type:'input_image',image_url:p.image_url.url,detail:'auto'})});
     for(const call of m.tool_calls??[])input.push({type:'function_call',call_id:call.id,name:call.function.name,arguments:call.function.arguments});
   }
-  return {model,input, ...(instructions?{instructions}:{}),store:false,stream:true};
+  return {model,input, ...(instructions?{instructions}:{}),include:['reasoning.encrypted_content'],store:false,stream:true};
 }
 export function parsePlanCatalog(payload:unknown) {
   const rows=(payload as {models?:unknown[]})?.models;
@@ -28,7 +40,7 @@ export async function planModels(ref:string){
   return parsePlanCatalog(await response.json());
 }
 type StreamOptions={onActivity?:()=>void;onContent?:(text:string)=>void;onProjectProgress?:(characters:number,publicContent?:string)=>void;signal?:AbortSignal;onRetry?:(notice:ModelRetryNotice)=>void};
-export async function readPlanStream(response:Response,options:StreamOptions={}){
+export async function readPlanStream(response:Response,options:StreamOptions={},scope?:{ref:string;model:string}){
   if(!response.body)throw new Error('ChatGPT 未返回流式响应。');
   const reader=response.body.getReader(), decoder=new TextDecoder();
   let buffer='', content='', completed=false;
@@ -57,6 +69,8 @@ export async function readPlanStream(response:Response,options:StreamOptions={})
       }
       if(!content && finalText.length){content=finalText.join('\n');options.onContent?.(content);}
       metadata={actualModel:result.model,actualProvider:'ChatGPT Plan',responseId:result.id,inputTokens:result.usage?.input_tokens,outputTokens:result.usage?.output_tokens,totalTokens:result.usage?.total_tokens,reasoningTokens:result.usage?.output_tokens_details?.reasoning_tokens};
+      options.signal?.throwIfAborted();
+      if (scope && calls.length) retainTurn(scope.ref, scope.model, calls, result.output);
       completed=true;
     }
   };
@@ -69,7 +83,7 @@ export async function readPlanStream(response:Response,options:StreamOptions={})
 export async function invokeChatGPTPlan(ref:string,model:string,messages:CompatibleMessage[],tools:CompatibleToolDefinition[]|undefined,options:StreamOptions){
   const { planAccessToken, planFetch } = await import('./chatgptPlanAuth');
   const accessToken=await planAccessToken(ref);
-  const response=await fetchModelResponse(BASE+'/responses',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:JSON.stringify(buildPlanBody(model,messages,tools)),signal:options.signal},options.onRetry,true,planFetch);
+  const response=await fetchModelResponse(BASE+'/responses',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:JSON.stringify(buildPlanBody(model,messages,tools,ref)),signal:options.signal},options.onRetry,true,planFetch);
   if(!response.ok){const e=await response.json().catch(()=>({})) as {error?:{code?:string}};throw new Error('ChatGPT 订阅请求失败 (HTTP '+response.status+')'+(e.error?.code?' · '+e.error.code:'')+'。请检查 ChatGPT 授权和使用额度。');}
-  return readPlanStream(response,options);
+  return readPlanStream(response,options,{ref,model});
 }

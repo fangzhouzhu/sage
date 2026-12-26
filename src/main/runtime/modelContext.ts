@@ -1,3 +1,4 @@
+import { hasPlanTurn } from './planReplay';
 import type { CompatibleMessage } from '../openaiCompatible';
 
 // Conservative text estimate, not a provider billing counter. Reserve image tokens separately.
@@ -37,7 +38,7 @@ export function fitContext(messages: CompatibleMessage[], goal: CompatibleMessag
       base.push({ ...m, content: [body.slice(0, 80), ...highlights, '…已压缩', body.slice(-60)].join('\n') });
     } else if (m.tool_calls?.length) {
       optional.push({ index: base.length, original: m });
-      base.push({ ...m, content: '', reasoning_content: '', tool_calls: m.tool_calls.map(call => ({
+      base.push({ ...m, content: '', reasoning_content: '', tool_calls: m.tool_calls.some(hasPlanTurn) ? m.tool_calls : m.tool_calls.map(call => ({
         ...call, function: { ...call.function, arguments: call.function.arguments.length < 240 ? call.function.arguments
           : JSON.stringify({ compressed: true, prefix: call.function.arguments.slice(0, 100) }) },
       })) });

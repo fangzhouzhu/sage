@@ -93,3 +93,26 @@ for (const rejectedCodes of [0, 1, 2]) test(`OAuth loopback, signed identity and
     await assert.rejects(auth.planAccessToken(info.ref),/重新登录/)
   }finally{assert.ok(root.startsWith(path.join(os.tmpdir(),'sage-plan-auth-test-')));await fs.rm(root,{recursive:true,force:true})}
 })
+
+test('Plan sends original completed Calculator turn only within live account and model after compression', async () => {
+  const output = [{type:'reasoning', encrypted_content:'opaque-fixture', summary:[]},
+    {type:'function_call', call_id:'calc', name:'Calculator', arguments:JSON.stringify({expression:'17*19', padding:'x'.repeat(260)})}]
+  const requests = []
+  const auth = {planAccessToken:async()=> 'test', planFetch:async (_,init)=>{
+    requests.push(JSON.parse(init.body))
+    return SSE([{type:'response.completed',response:{model:'m',output:requests.length===1 ? output : []}}])
+  }}
+  const loader = createTsLoader({'./chatgptPlanAuth':auth},{TextDecoder})
+  const { invokeChatGPTPlan, buildPlanBody } = loader('src/main/runtime/chatgptPlanResponses.ts')
+  const goal = {role:'user',content:'17*19'}
+  const first = await invokeChatGPTPlan('a','m',[goal],undefined,{})
+  assert.ok(!JSON.stringify(first).includes('opaque-fixture'))
+  const assistant = {role:'assistant',content:'',tool_calls:first.toolCalls}
+  const result = {role:'tool',tool_call_id:'calc',content:'323'}
+  const {messages} = loader('src/main/runtime/modelContext.ts').fitContext([goal,{role:'user',content:'x'.repeat(9000)},assistant,result],goal,600,'')
+  await invokeChatGPTPlan('a','m',messages,undefined,{})
+  assert.deepEqual(requests[1].input.slice(-3),[...output,{type:'function_call_output',call_id:'calc',output:'323'}])
+  for(const [ref,model] of [['b','m'],['a','n']])
+    assert.ok(!JSON.stringify(buildPlanBody(model,messages,undefined,ref)).includes('opaque-fixture'))
+  assert.equal(buildPlanBody('m',[assistant],undefined,'a').input.length,0)
+})
