@@ -315,7 +315,7 @@ async function check(url, output, automationOnly) {
       await js(`document.documentElement.dataset.theme='${theme}'`)
       const accent = theme === 'light' ? 'rgb(18, 104, 81)' : 'rgb(113, 215, 180)'
       await js(`document.documentElement.style.setProperty('--appearance-accent', '${accent}')`)
-      await js('Promise.all(document.querySelector("main").getAnimations({subtree:true}).filter(a => a instanceof CSSTransition).map(a => a.finished)).then(() => true)')
+      await js('Promise.allSettled(document.querySelector("main").getAnimations({subtree:true}).filter(a => a instanceof CSSTransition).map(a => a.finished)).then(() => true)')
       assert.equal(await js('getComputedStyle(document.querySelector("main header button")).backgroundColor'), accent)
       assert.deepEqual(await js('Array.from(document.querySelectorAll("main button[aria-pressed=true]"), button => getComputedStyle(button).color)'), [accent, accent])
       assert.deepEqual(await js('window.primaryButtonIssues("创建")'), [])
@@ -838,7 +838,7 @@ async function check(url, output, automationOnly) {
   assert.equal(await js('document.querySelectorAll("[data-page]").length'), 1)
   assert.equal(await js('document.querySelectorAll("nav [data-index]").length'), 4)
   await click('按需加载对话')
-  assert.ok(await js('document.querySelector("[data-message-id=q496]")'))
+  assert.ok(await js('!!document.querySelector("[data-message-id=q496]")'))
   await js(`(() => {
     const scroll = document.querySelector('[data-page]').parentElement.parentElement.parentElement
     scroll.scrollTop = 0
