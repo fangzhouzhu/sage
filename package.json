@@ -34,7 +34,7 @@
     "evals:engineering": "node scripts/run-engineering-evals.mjs",
     "test:coding-p2": "node --test scripts/test-project-p2.mjs scripts/test-mcp.mjs",
     "test:coding-p1": "node --test scripts/test-project-p1.mjs && node scripts/test-coding-browser.mjs",
-    "test:recovery": "node --test scripts/test-project-recovery.mjs",
+    "test:recovery": "node --test scripts/test-project-recovery.mjs scripts/test-task-store.mjs",
     "test:tasks": "node --test scripts/test-background-task-routing.mjs scripts/test-general-tasks.mjs scripts/test-reasoning-tools.mjs scripts/test-task-workflow.mjs",
     "test:system": "node --test scripts/test-system.mjs scripts/test-approval-modes.mjs scripts/test-file-safety.mjs scripts/test-diagnostics.mjs scripts/test-artifacts.mjs scripts/test-pdf-reports.mjs",
     "test:knowledge": "node --test scripts/test-rag-rebuild.mjs scripts/test-evidence.mjs",

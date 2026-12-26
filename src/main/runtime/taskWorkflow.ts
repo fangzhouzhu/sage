@@ -110,6 +110,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
       await host.save(state);
       calls = toolCalls;
     }
+    if (!validBatch(calls)) throw new WorkflowBlockedError('检查点工具参数无效，未执行任何操作。', 'INVALID_TOOL_RESPONSE');
     for (const call of calls) {
       await host.ready();
       const name = call.function.name;

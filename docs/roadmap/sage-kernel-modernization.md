@@ -5,8 +5,8 @@
 - [x] runtime/chatgptPlanResponses.ts 与 test-chatgpt-plan。按账号和模型原序回放完整工具轮，17*19 回执 323，压缩、跨域与取消不得泄漏推理。
 - [x] runtime/modelGateway、agent、projectAgent、openaiCompatible。SDK 标准协议接入，模拟 HTTP 验证图片、流、工具 ID、模型、用量、结束、取消、超时和 thinking。核对 Ollama、模型发现、任务快照及独立订阅路径，禁止付费降级。
 - [x] tools、rag、ragIndexer 与依赖。Zod 注册和分片兼容回归后移除 LangChain，保留混合检索、索引和引用。
-- [ ] runtime/agentRuntime、ToolExecutor、delegation、MCP。共享预算、事件和回执，整批验证、拒绝、取消、恢复、读写冲突及命令网络目录限制。
-- [ ] taskScheduler、persistence、projectCheckpoint。SQLite 事务迁移与备份、意图及完成、未知副作用核对、停机刷新、无 UI 调度边界。验证旧计划 ID、历史、筛选、漏跑、预览和开关。
+- [x] runtime/agentRuntime、ToolExecutor、delegation、MCP。共享预算、事件和回执，整批验证、拒绝、取消、恢复、读写冲突及命令网络目录限制。
+- [x] taskScheduler、persistence、projectCheckpoint。SQLite 事务迁移与备份、意图及完成、未知副作用核对、停机刷新、无 UI 调度边界。验证旧计划 ID、历史、筛选、漏跑、预览和开关。
 - [ ] modelContext、memory、projectContext。动态预算、保留目标约束和证据、长结果外置、调用配对、隔离及不可信输入测试。
 - [ ] package、install-sqlite、preload、主窗口。核对支持版本、ABI、沙箱和构建。仅在隔离 profile 排除 Sage/Centibot 迁移后运行模拟 UI。
 - [ ] scripts。typecheck/build 和 runtime、model-settings、chatgpt-plan、messages、projects、recovery、tasks、workbench、knowledge、storage、system、trust。合成代码验证、日报搜索、文档引用、取消恢复及拒绝审批。

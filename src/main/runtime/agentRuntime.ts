@@ -12,6 +12,7 @@ export type RunLimits = { rounds: number; calls: number };
 type Status = 'completed' | 'failed' | 'denied' | 'timeout' | 'cancelled' | 'duplicate' | 'invalid' | 'budget' | 'cached';
 export type ToolReceipt = {
   runId: string; stepId: string; callId: string; name: string; round: number;
+  attempt?: number; timestamp?: number; payload?: { tool: string; round: number };
   status: Status; durationMs: number; effect?: string;
 };
 // Optional on disk so existing v2 task checkpoints remain readable.
@@ -26,7 +27,10 @@ export function validBatch(calls: CompatibleToolCall[]): boolean {
         typeof call.function.arguments !== 'string') return false;
     ids.add(call.id);
   }
-  return true;
+  // Single invalid calls get a paired error receipt. A mixed batch cannot
+  // perform a write before a later malformed argument is discovered.
+  return calls.length < 2 || !calls.some(c => isMutation(c.function.name)) ||
+    calls.every(c => !!parseArguments(c.function.arguments));
 }
 
 export function parseArguments(raw: string): Args | undefined {
@@ -95,7 +99,10 @@ export class AgentRuntime {
     const stepId = runId + ':' + this.sequence;
     const started = Date.now();
     const finish = (status: Status, effect?: string): ToolReceipt => {
-      const receipt = { runId, round, stepId, callId: call.id, name, status, effect, durationMs: Date.now() - started };
+      const timestamp = Date.now();
+      const attempt = steps.filter(step => step.callId === call.id).length + 1;
+      const receipt = { runId, round, stepId, callId: call.id, name, status, effect, attempt,
+        timestamp, payload: { tool: name, round }, durationMs: timestamp - started };
       steps.push(receipt);
       this.observe?.(receipt);
       return receipt;

@@ -209,6 +209,7 @@ export class ProjectCheckpoint {
         const steps = this.run.steps ??= [];
         const receipt: ToolReceipt = { runId: this.run.runId, stepId: this.run.runId + ':' + (steps.length + 1),
           callId: pending.id, round: this.run.round, name: 'run_project_command', status: 'completed',
+          timestamp: Date.now(), attempt: 1, payload: { tool: 'run_project_command', round: this.run.round },
           effect: pending.effect, durationMs: 0 };
         steps.push(receipt);
         this.verification.changed();

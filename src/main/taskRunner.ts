@@ -27,7 +27,8 @@ import { v4 as uuidv4 } from "uuid";
 import { executeTool, type ToolExecutionOptions } from "./runtime/ToolExecutor";
 
 import { requestApproval } from "./runtime/toolApprovals";
-import { atomicWriteJson, readJsonWithBackup } from "./runtime/persistence";
+import { commitTasks, loadTaskStore } from './database/tasks';
+import { atomicWriteJson } from "./runtime/persistence";
 import { writeAppLog } from "./runtime/logger";
 import { getDefaultArtifactDir } from "./tools/policy";
 import {
@@ -107,6 +108,7 @@ export type Task = {
 // ─── 任务持久化 ────────────────────────────────────────────────────────────────
 
 const tasks = new Map<string, Task>();
+let taskStoreError: Error | undefined;
 
 function getTasksFile(): string {
   const dir = dataRoot();
@@ -121,6 +123,7 @@ const activeRuns = new Map<string, AbortController>();
 const taskScheduler = createTaskScheduler(2);
 
 function saveTasks(): void {
+  if (taskStoreError) throw taskStoreError;
   if (isRestorePending()) return;
   taskWriteRequested = true;
   if (taskWriteActive) return;
@@ -130,6 +133,7 @@ function saveTasks(): void {
       while (taskWriteRequested) {
         taskWriteRequested = false;
         const data = [...tasks.values()].map(({ persistenceError, ...task }) => task);
+        commitTasks(getTasksFile(), data);
         await atomicWriteJson(getTasksFile(), JSON.stringify(data, null, 2));
         for (const task of tasks.values()) {
           if (task.persistenceError) { delete task.persistenceError; pushUpdate(task); }
@@ -147,7 +151,8 @@ function saveTasks(): void {
 }
 
 export async function flushTaskWrites(): Promise<void> { await taskWrites; }
-export async function retryTaskSave(): Promise<void> { saveTasks(); await flushTaskWrites(); }
+export async function retryTaskSave(): Promise<void> {
+  ensureTasksLoaded(); saveTasks(); await flushTaskWrites(); }
 export function hasActiveTasks(): boolean { return activeRuns.size > 0; }
 export async function stopTasksForQuit(): Promise<void> {
   for (const id of activeRuns.keys()) {
@@ -157,7 +162,7 @@ export async function stopTasksForQuit(): Promise<void> {
     updateCheckpoint(task, { node: 'shutdown', canResume: Boolean(task._workflow && !task._workflow.pending?.mutating) });
   }
   while (activeRuns.size > 0) await new Promise(resolve => setTimeout(resolve, 0));
-  if (!isRestorePending()) await retryTaskSave();
+  if (loaded && !taskStoreError && !isRestorePending()) await retryTaskSave();
 }
 
 function taskSignal(task: Task): AbortSignal {
@@ -221,7 +226,7 @@ function updateCheckpoint(
 function loadTasks(): void {
   try {
     const file = getTasksFile();
-    const data = readJsonWithBackup<Task[]>(file, []);
+    const data = loadTaskStore(file);
     for (const task of data) {
       // 重启后保留上下文，不直接判失败，方便用户查看并重新恢复。
       if (
@@ -248,12 +253,18 @@ function loadTasks(): void {
       tasks.set(task.id, task);
     }
   } catch {
-    // 读取失败忽略
+    tasks.clear();
+    taskStoreError = new Error('无法读取任务库，已停用任务以避免覆盖原任务。');
+    writeAppLog('error', 'tasks', taskStoreError.message);
   }
 }
 
-// 启动时加载
-loadTasks();
+// Imports run before Electron selects the legacy profile and applies pending moves.
+let loaded = false;
+function ensureTasksLoaded() {
+  if (!loaded) { loadTasks(); loaded = true; }
+  if (taskStoreError) throw taskStoreError;
+}
 
 function getWebContents(): Electron.WebContents | null {
   const wins = BrowserWindow.getAllWindows();
@@ -292,10 +303,12 @@ function addStep(
 // ─── 公开 API ──────────────────────────────────────────────────────────────────
 
 export function listTasks(): Task[] {
+  ensureTasksLoaded();
   return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(toTaskSnapshot);
 }
 
 export function hasScheduleInProgress(scheduleId: string): boolean {
+  ensureTasksLoaded();
   for (const task of tasks.values()) {
     if (task.scheduleId === scheduleId && (activeRuns.has(task.id) || !['completed', 'cancelled', 'failed'].includes(task.status))) return true;
   }
@@ -303,6 +316,7 @@ export function hasScheduleInProgress(scheduleId: string): boolean {
 }
 
 export function getTask(id: string): Task | undefined {
+  ensureTasksLoaded();
   const task = tasks.get(id);
   return task ? toTaskSnapshot(task) : undefined;
 }
@@ -337,6 +351,7 @@ async function waitIfPaused(task: Task): Promise<void> {
 }
 
 export function cancelTask(id: string): boolean {
+  ensureTasksLoaded();
   const task = tasks.get(id);
   if (
     !task ||
@@ -365,6 +380,7 @@ export function cancelTask(id: string): boolean {
 }
 
 export function pauseTask(id: string): boolean {
+  ensureTasksLoaded();
   const task = tasks.get(id);
   if (!task || task.status !== "running") return false;
   task.status = "paused";
@@ -375,6 +391,7 @@ export function pauseTask(id: string): boolean {
 }
 
 export function resumeTask(id: string): boolean {
+  ensureTasksLoaded();
   if (isShutdownPending()) return false;
   if (isRestorePending()) return false;
   const task = tasks.get(id);
@@ -396,6 +413,7 @@ export function resumeTask(id: string): boolean {
 }
 
 export function deleteTask(id: string): boolean {
+  ensureTasksLoaded();
   cancelTask(id);
   const result = tasks.delete(id);
   if (result) saveTasks();
@@ -407,6 +425,7 @@ export function deleteTask(id: string): boolean {
  * 执行进度通过 IPC 事件 `task:update` 实时推送。
  */
 export function createAndRunTask(prompt: string, agentProfileId?: string | null, scheduleId?: string, approvalScope: ApprovalScope = 'task', modelSelection?: ConversationModel): string {
+  ensureTasksLoaded();
   if (isShutdownPending()) throw new Error('应用正在保存并退出。');
   if (isRestorePending()) throw new Error('备份已恢复，请重启应用后创建任务。');
   if (agentProfileId && !getAgentProfile(agentProfileId)) throw new Error('智能体不存在，请重新选择。');
@@ -445,6 +464,7 @@ export function createAndRunTask(prompt: string, agentProfileId?: string | null,
 
 // Keep the previous run intact until the saved revision is explicitly started.
 export async function editTask(id: string, prompt: string, run: boolean, selection?: ConversationModel | null): Promise<boolean> {
+  ensureTasksLoaded();
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100_000 || typeof run !== 'boolean')
     throw new Error('请填写任务要求，最多 100000 个字符。');
   const task = tasks.get(id);
@@ -476,6 +496,7 @@ export async function editTask(id: string, prompt: string, run: boolean, selecti
  * 重新运行一个已完成/失败/取消的任务（清空步骤重跑）。
  */
 export function rerunTask(id: string): boolean {
+  ensureTasksLoaded();
   if (isShutdownPending()) return false;
   if (isRestorePending()) return false;
   const task = tasks.get(id);
@@ -516,6 +537,7 @@ export function rerunTask(id: string): boolean {
 // ─── 核心执行逻辑 ──────────────────────────────────────────────────────────────
 
 export function submitTaskInput(id: string, input: string): boolean {
+  ensureTasksLoaded();
   const task = tasks.get(id);
   if (isShutdownPending() || isRestorePending() || !task || task.draftPrompt || activeRuns.has(id) || !['waiting_for_input', 'blocked'].includes(task.status)) return false;
   if (typeof input !== 'string' || !input.trim() || input.length > 64_000) return false;

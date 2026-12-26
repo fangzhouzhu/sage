@@ -35,6 +35,7 @@ test('malformed batches, incomplete JSON and cancelled or timed-out execution fa
   let count = 0
   const bad = call('bad')
   bad.function.arguments = '{"unfinished":'
+  assert.equal(validBatch([call('write'), bad]), false)
   assert.equal((await runtime.dispatch(bad, limits, async () => count++)).status, 'invalid')
   assert.equal(count, 0)
   const never = async () => new Promise(() => {})
