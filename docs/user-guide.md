@@ -117,7 +117,7 @@
 | 数据         | 路径                                          |
 | ------------ | --------------------------------------------- |
 | 会话记录     | `conversations.sqlite`           |
-| 后台任务     | `tasks.json` |
+| 后台任务     | `tasks.sqlite`，`tasks.json` 为迁移来源与兼容副本 |
 | 模型配置     | `settings.json`            |
 | 知识库元数据 | `rag/knowledge-bases.json` |
 | 文档元数据   | `rag/documents.json`       |

@@ -2,7 +2,7 @@
 
 [文档导航](README.md) · [权限边界](agent-permissions.md) · [可靠性与恢复](system-reliability.md)
 
-适用 `dev`，2026-12-23 核对。Sage 是本地优先的 Electron 桌面应用。主进程管理模型、文件、审批和持久化。渲染进程维护界面与交互状态，通过预加载脚本调用主进程。
+适用 `dev` 分支的 Sage 2.0 内核。Sage 是本地优先的 Electron 桌面应用。主进程管理模型、文件、审批和持久化。渲染进程维护界面与交互状态，通过预加载脚本调用主进程。
 
 ## 进程与模块
 
@@ -15,12 +15,16 @@ flowchart TD
   Main --> Storage["会话、配置与备份"]
   Chat --> Docs["附件解析与知识库检索"]
   Chat --> Project["项目 Agent 与检查点"]
-  Chat --> Models["Ollama 或在线模型"]
-  Project --> Models
-  Tasks --> Models
-  Project --> Tools["工具执行、审批与回执"]
-  Tasks --> Tools
-  Chat --> Tools
+  Chat --> Kernel["Sage Agent Kernel"]
+  Project --> Kernel
+  Tasks --> Kernel
+  Kernel --> Models["模型协议与上下文预算"]
+  Models --> SDK["AI SDK · Ollama /v1"]
+  Models --> Native["原生 Ollama /api/chat"]
+  Models --> Online["在线兼容协议 / 订阅 Responses"]
+  Kernel --> Tools["审批、工具执行与回执"]
+  Tools --> Plugins["内置工具 / MCP / 项目工具"]
+  Tasks --> Store["tasks.sqlite + JSON 兼容副本"]
   Storage --> SQLite["SQLite"]
   Storage --> Files["JSON 与本机文件"]
   Docs --> DB["LanceDB"]
@@ -35,7 +39,7 @@ flowchart TD
 | [项目执行](../src/main/projectAgent.ts) | 组织项目读取、编辑、命令、验证和恢复 |
 | [任务宿主](../src/main/taskRunner.ts) | 管理任务队列、持久化、执行与状态通知 |
 
-主窗口开启 `contextIsolation`，关闭 `nodeIntegration`，其 `sandbox` 设置为 `false`。项目命令隔离和 HTML 静态预览有各自的执行边界，详见[操作审批与文件访问](agent-permissions.md)。
+主窗口开启 `contextIsolation`，关闭 `nodeIntegration`，其 `sandbox` 设置为 `true`。Electron 45 使用异步剪贴板接口。`better-sqlite3` 13 通过 Node-API 载入，安装时运行内存事务验证，打包时解包原生模块。项目命令隔离和 HTML 静态预览有各自的执行边界，详见[操作审批与文件访问](agent-permissions.md)。
 
 ## 一次对话如何执行
 
@@ -57,6 +61,14 @@ flowchart TD
 | 项目会话 | 在已授权目录内执行项目流程，附件和绑定资料作为参考，文件操作受项目权限约束。 |
 | 后台任务 | 由独立工作流推进，保留任务状态、执行回执及成果验收记录。 |
 
+### 协议与上下文边界
+
+[模型网关](../src/main/runtime/modelGateway.ts)管理连接、取消、活动超时和能力探测。[标准适配器](../src/main/runtime/standardModel.ts)调用 AI SDK Provider v4 的 `doGenerate`，用于 Ollama 工具聊天。SDK 只收工具定义，回传调用 ID、参数、可见文本、实际模型、用量和结束原因。工具执行仍经过 Sage。项目需要 `num_ctx` 与 `num_predict`，走[原生流](../src/main/runtime/nativeOllama.ts)。图片和直接文本沿用本地流。在线流、模型发现和供应商特有的思考参数由现有兼容适配器处理。
+
+[订阅 Responses](../src/main/runtime/chatgptPlanResponses.ts)以 `store:false` 请求。完整工具轮按原序保留在主进程 WeakMap，以原调用对象、参数签名、账号引用和请求模型匹配。只有全部回执配对才回放。切换身份、重启或序列化后不会带出加密推理。未将订阅路由接到普通计费 API。
+
+[上下文管理](../src/main/runtime/modelContext.ts)为工具定义和输出预留预算，沿用项目的窗口估计。本地默认 32,768，部分在线系列 128,000，其他 65,536。估算值不代表供应商实际限制。工具聊天、项目和普通任务在发送前按需压缩，优先保留目标、约束和带来源的片段，整组淘汰旧工具轮。任务长结果保留在工作流回执，发给模型的单条工具结果最多 10,000 字符。个人与项目记忆沿用手动开关。附件、网页与历史记录只作材料，执行权限始终由主进程检查。
+
 ## 附件、知识库与引用
 
 [普通附件](../src/main/rag.ts)在本机提取文字，按问题关键词或采样选取片段，附件合计使用 48,000 字符预算。文件解析不要求安装向量模型。在线回答会把选取的内容发送到相应模型服务。
@@ -71,7 +83,7 @@ flowchart TD
 
 ## 工具、项目与任务
 
-[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，普通操作和任务中心分别设置审批方式。
+[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。每个新工具回执包含 `runId`、`stepId`、`attempt`、`callId`、`status`、`timestamp` 和只含工具名称与轮次的 `payload`。旧回执允许缺少新增字段。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，普通操作和任务中心分别设置审批方式。
 
 项目执行使用[变更记录](../src/main/runtime/codeChanges.ts)、[验证计划](../src/main/runtime/projectVerification.ts)和[检查点](../src/main/runtime/projectCheckpoint.ts)。恢复时核对原有结果、权限和文件版本。工作树按会话隔离，直接编辑同一主目录的会话共享磁盘变更。
 
@@ -86,7 +98,7 @@ flowchart TD
 | 会话、消息与项目检查点 | [SQLite 会话库](../src/main/database/conversations.ts)使用 `conversations.sqlite`，会话搜索使用 [FTS5](../src/main/database/search.ts) |
 | 当前会话、模型配置、智能体 | [存储模块](../src/main/storage.ts)管理 `active.json`、`settings.json`、`agents.json` 等文件 |
 | 知识库 | `rag/knowledge-bases.json`、`rag/documents.json`、`rag/files/` 和 `rag/vectors/` |
-| 后台任务 | [任务宿主](../src/main/taskRunner.ts)在业务数据目录的 `tasks.json` 保存任务及其工作流状态 |
+| 后台任务 | [任务宿主](../src/main/taskRunner.ts)通过[任务库](../src/main/database/tasks.ts)在 `tasks.sqlite` 事务中保存任务、工作流、执行意图与回执，另写 `tasks.json` 兼容副本 |
 | 定时计划和 MCP 配置 | 保存在应用配置目录，与可迁移的业务数据分开 |
 
 模型调用、嵌入服务和联网工具各自决定哪些内容离开本机。使用本地聊天模型时也要检查向量服务和工具配置。[OpenClaw 接口](openclaw-sage-agent.md)只监听本机回环地址，使用独立的令牌和工具范围。备份、凭据与诊断的具体保护范围见[系统可靠性](system-reliability.md)。

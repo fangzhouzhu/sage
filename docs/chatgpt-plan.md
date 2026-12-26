@@ -16,4 +16,8 @@
 - https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference
 - https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
 
-离线回归：npm run test:chatgpt-plan。真实登录和至少一次实际请求需要用户交互授权，离线测试不能证明该账户已接通。
+## 离线回放检查
+
+订阅路径独立使用公开 Responses 接口。无状态请求按[官方推理文档](https://developers.openai.com/api/docs/guides/reasoning)保留原始输出顺序。原始推理项只关联当前主进程中本账号、请求模型与工具调用对象。重启后不恢复加密推理，未完成的工具轮不会回放。切换到其他模型不会自动消耗另一条 API 配置的额度。
+
+运行 `npm run test:chatgpt-plan` 可检查模拟的两次请求、计算器回执、异常流和账号隔离。真实登录和至少一次实际请求需要用户交互授权，离线测试不能证明该账户已接通。

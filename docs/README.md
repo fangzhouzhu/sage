@@ -2,7 +2,7 @@
 
 [项目首页](../README.md) · [使用指南](user-guide.md) · [技术架构](technical-architecture.md)
 
-现行说明按 2026-12-23 的 `dev` 分支核对，代码基线为 `2940cce`。默认分支的界面和可用命令可能不同。下列 npm 命令均在仓库根目录执行。
+内核和运行环境更新见 [Sage 2.0 实施清单](roadmap/sage-kernel-modernization.md)。默认分支的界面和可用命令可能不同。下列 npm 命令均在仓库根目录执行。
 
 ## 按问题查找
 
@@ -23,6 +23,7 @@
 | 范围 | 检查入口 |
 | --- | --- |
 | 类型与构建 | `npm run typecheck`、`npm run build` |
+| 编译后沙箱、订阅协议 | `npm run test:sandbox`、`npm run test:chatgpt-plan` |
 | 模型、附件、知识库 | `npm run test:model-settings`、`npm run test:readiness`、`npm run test:knowledge` |
 | 运行时、项目、撤销与恢复 | `npm run test:runtime`、`npm run test:projects`、`npm run test:changes`、`npm run test:recovery` |
 | 工作区、MCP、计划与后台任务 | `npm run test:workbench`、`npm run test:tasks`、`npm run test:task-ui` |

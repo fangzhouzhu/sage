@@ -26,7 +26,7 @@
 
 ### 1. 从源码启动
 
-以下说明对应 `dev` 分支（2026-12-23 核对）。准备 Node.js 22.13 或更高版本（推荐 24 LTS）和 Git，在终端运行以下命令。
+以下说明对应 `dev` 分支（Sage 2.0 内核改造）。准备 Node.js 22.13 或更高版本（推荐 24 LTS）和 Git，在终端运行以下命令。
 
 ```bash
 git clone --branch dev https://github.com/fangzhouzhu/sage.git
@@ -81,12 +81,19 @@ npm run dev
 
 ## 开发与验证
 
-Sage 使用 Electron、React 和 TypeScript 构建。主进程负责模型调用、工具执行与本地存储，渲染进程负责界面，两者通过预加载脚本通信。对话存入 SQLite，知识库使用 LanceDB 保存索引。
+Sage 使用 Electron 45、React 和 TypeScript。主窗口启用沙箱。Sage Agent Kernel 管理工具授权、执行预算、回执和恢复。Ollama 工具聊天通过 Vercel AI SDK 的 OpenAI 兼容接口连接本机服务，项目和图片保留原生接口。在线模型沿用已选配置，ChatGPT 订阅与 API Key 分开，订阅失败不会切换计费接口。
+
+对话和后台任务分别使用 SQLite，知识库索引使用 LanceDB。首次访问任务时导入旧 `tasks.json`，后续保留兼容副本。升级前请退出正在运行的开发实例并备份数据，再执行 `npm ci`。安装脚本会在 Electron 中验证内存数据库。任务只在桌面应用运行时推进，异常中断后需要核对未确认的写入。
+
+参阅[架构与数据流](docs/technical-architecture.md)和[实施清单与测试范围](docs/roadmap/sage-kernel-modernization.md)。
 
 | 命令 | 用途 |
 | --- | --- |
 | `npm run dev:inspect` | 启动开发环境并调试主进程 |
 | `npm run typecheck` | 检查主进程与渲染进程的 TypeScript 类型 |
+| `npm run test:runtime` / `npm run test:chatgpt-plan` | 离线模型协议、调用配对、权限和恢复 |
+| `npm run test:tasks` / `npm run test:recovery` | 日报证据、任务迁移与中断核对 |
+| `npm run build` 后运行 `npm run test:sandbox` | 以隔离配置检查编译后的预加载脚本与模拟 IPC |
 | `npm run test:projects` / `npm run test:changes` | 验证项目执行、权限、文件变更与撤销 |
 | `npm run test:workbench` | 验证工作区、MCP 和定时任务 |
 | `npm run build` / `npm run preview` | 构建应用并预览产物 |
