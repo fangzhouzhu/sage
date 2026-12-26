@@ -1,4 +1,4 @@
-import { tool, type DynamicStructuredTool } from "@langchain/core/tools";
+import { tool, type RegisteredTool } from "./registeredTool";
 import { toolSchemas } from './schemas';
 import { currentToolSignal, fetchWithToolSignal as fetch } from '../runtime/toolContext';
 import { extractReportImages } from '../runtime/reportImages';
@@ -260,7 +260,7 @@ export const fetchUrlTool = tool(
   },
 );
 
-export const webTools: DynamicStructuredTool[] = [
+export const webTools: RegisteredTool[] = [
   webSearchTool,
   fetchUrlTool,
 ];

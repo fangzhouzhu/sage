@@ -16,7 +16,6 @@ function environment(overrides = {}) {
   const load = createTsLoader({
     ...overrides,
     electron: { app: { getPath: () => data, getAppPath: () => process.cwd(), isPackaged: true } },
-    '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: args => handler(config.schema.parse(args)) }) },
     './trace': { createTraceId: () => 'test', recordTrace: () => {}, previewTraceValue: value => String(value) },
   })
   const projects = load('src/main/runtime/projects.ts'), grant = projects.openProject(project)

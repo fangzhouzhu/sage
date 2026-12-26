@@ -8,7 +8,6 @@ const requests = [];
 let chunks = [];
 const load = createTsLoader({
   './projectAgent': { chatWithProjectAgent: () => { throw new Error('Unexpected project execution in chat eval'); } },
-  '@langchain/ollama': {}, '@langchain/core/messages': {},
   './tools': { allTools: [] }, './tools/policy': { summarizeToolPolicies: () => '' },
   '../tools/policy': { toolPolicies: {} },
   './runtime/trace': { createTraceId: () => 'eval', recordTrace: () => {} },

@@ -15,17 +15,12 @@ import { currentProjectRoot, contextNotes } from './runtime/projectContext';
 import { chatWithProjectAgent } from './projectAgent';
 import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, withToolPermissions } from './runtime/toolPermissions';
 import { createAssistantTextStream, markTruncatedReply, splitTruncatedReply, stripPrivateReasoning } from '../shared/assistantText';
-import { ChatOllama } from "@langchain/ollama";
-import {
-  HumanMessage,
-  AIMessage,
-  ToolMessage,
-  SystemMessage,
-} from "@langchain/core/messages";
+import { nativeMessages } from './runtime/nativeOllama';
+import { standardTurn } from './runtime/standardModel';
 import * as os from "node:os";
 import * as path from "node:path";
 import { listRagFiles, retrieveRelevantChunks } from "./rag";
-import { allTools } from "./tools";
+
 import {
   OPENAI_COMPATIBLE_TOOLS,
   buildCompatibleUserContent,
@@ -320,15 +315,6 @@ export function getModel(): string {
   return getChatModel();
 }
 
-function buildLLM(modelName: string, streaming = false): ChatOllama {
-  return new ChatOllama({
-    model: modelName,
-    baseUrl: OLLAMA_BASE_URL, maxRetries: 0,
-    streaming,
-    // verbose: true, // 在主进程终端打印请求/响应详情
-  });
-}
-
 function isRetryableOllamaFetchError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const message = error.message.toLowerCase();
@@ -412,52 +398,11 @@ async function fetchOllamaApi(
   throw lastError instanceof Error ? lastError : new Error("Ollama request failed");
 }
 
-async function streamFromOllama(
-  modelName: string,
-  messages: Array<HumanMessage | AIMessage | SystemMessage>,
-  onToken: (token: string) => void,
-  signal?: AbortSignal,
-): Promise<string> {
-  const traceId = createTraceId();
-  const startedAt = Date.now();
-  recordTrace({
-    type: "model_start",
-    traceId,
-    model: modelName,
-    messages: messages.length,
-    at: startedAt,
-  });
-  const llm = buildLLM(modelName, true);
-  const text = createAssistantTextStream(onToken);
-  let truncated = false;
-  try {
-    const stream = await llm.stream(messages, { signal });
+const systemMessage = (content: string) => ({ role: 'system' as const, content });
+const userInput = (content: string) => ({ role: 'user' as const, content });
 
-    for await (const chunk of stream) {
-      signal?.throwIfAborted();
-      const token = typeof chunk.content === "string" ? chunk.content : "";
-      if (token) text.append(token);
-      if (chunk.response_metadata?.done_reason === 'length') truncated = true;
-    }
-
-    recordTrace({
-      type: "model_end",
-      traceId,
-      model: modelName,
-      durationMs: Date.now() - startedAt,
-      at: Date.now(),
-    });
-
-    return text.finish(truncated);
-  } catch (error) {
-    recordTrace({
-      type: "error",
-      traceId,
-      error: toAppError(error, "model", "MODEL_STREAM_FAILED"),
-      at: Date.now(),
-    });
-    throw error;
-  }
+function streamFromOllama(model: string, messages: CompatibleMessage[], onToken: (token: string) => void, signal?: AbortSignal) {
+  return streamFromOllamaApi(model, nativeMessages(messages), onToken, signal);
 }
 
 type PreCalledResult = {
@@ -572,11 +517,7 @@ function hasUsableRecommendationEvidence(
   });
 }
 
-type OllamaChatMessage = {
-  role: "system" | "user" | "assistant";
-  content: string;
-  images?: string[];
-};
+type OllamaChatMessage = ReturnType<typeof nativeMessages>[number];
 
 function toBase64Image(dataUrlOrPath: string): string | null {
   const matched = /^data:image\/[a-zA-Z0-9.+-]+;base64,(.+)$/.exec(dataUrlOrPath);
@@ -1047,12 +988,8 @@ function stripReasoningContent(text: string): string {
   return stripPrivateReasoning(splitTruncatedReply(text).text).trim();
 }
 
-function toLC(msg: ChatMessage) {
-  const content =
-    msg.role === "assistant" ? stripReasoningContent(msg.content) : msg.content;
-  if (msg.role === "user") return new HumanMessage(content);
-  if (msg.role === "assistant") return new AIMessage(content);
-  return new SystemMessage(content);
+function localHistory(msg: ChatMessage) {
+  return { role: msg.role, content: msg.role === 'assistant' ? stripReasoningContent(msg.content) : msg.content };
 }
 
 function toCompatibleMessage(msg: ChatMessage): CompatibleMessage {
@@ -1411,50 +1348,40 @@ export async function chatWithAgent(
       .map((r) => `[工具: ${r.toolName}]\n${r.result}`)
       .join("\n\n");
     const messagesWithContext = [
-      new SystemMessage(buildSystemPrompt(skill, { request: userMessage, model: route.model, enableTools: false })),
-      new SystemMessage(
+      systemMessage(buildSystemPrompt(skill, { request: userMessage, model: route.model, enableTools: false })),
+      systemMessage(
         `以下是已自动获取的工具结果，请基于这些结果直接回答用户问题，无需再调用工具：\n\n${toolContext}`,
       ),
-      new SystemMessage(summaryInstruction),
-      ...history.map(toLC),
-      new HumanMessage(userMessage),
+      systemMessage(summaryInstruction),
+      ...history.map(localHistory),
+      userInput(userMessage),
     ];
     return streamFromOllama(route.model, messagesWithContext, onToken, signal);
   }
 
-  const llm = buildLLM(route.model, false);
-  const permittedTools = filterAllowedTools(allTools, tool => tool.name);
-  const llmWithTools = permittedTools.length ? llm.bindTools(permittedTools) : llm;
-  const messages = [
-    new SystemMessage(toolPrompt),
-    ...history.map(toLC),
-    new HumanMessage(userMessage),
+  const permittedTools = filterAllowedTools(OPENAI_COMPATIBLE_TOOLS, tool => tool.function.name);
+  const messages: CompatibleMessage[] = [
+    systemMessage(toolPrompt),
+    ...history.map(localHistory),
+    userInput(userMessage),
   ];
 
   while (runtime.nextRound(limits)) {
     signal?.throwIfAborted();
 
-    const response = await runtime.model(signal => llmWithTools.invoke(messages, { signal })).catch((error: unknown) => {
+    const response = await runtime.model(signal => standardTurn(ollamaBase + '/v1', route.model, messages, permittedTools, signal)).catch((error: unknown) => {
       if (webOnly && /does not support tools/i.test(String(error))) return null;
       throw error;
     });
     if (!response) {
-      messages[0] = new SystemMessage(buildSystemPrompt(skill, { request: userMessage, model: route.model }));
+      messages[0] = systemMessage(buildSystemPrompt(skill, { request: userMessage, model: route.model }));
       break;
     }
 
-    if (response.invalid_tool_calls?.length || (response.tool_calls?.length &&
-        ['length', 'max_tokens'].includes(String(response.response_metadata?.done_reason)))) {
-      throw new Error('本地模型的工具参数不完整，未执行这一批。');
-    }
-    if (response.tool_calls && response.tool_calls.length > 0) {
-      const calls: CompatibleToolCall[] = response.tool_calls.map((call, index) => ({
-        id: call.id || 'local_' + runtime.state.round + '_' + index, type: 'function',
-        function: { name: call.name, arguments: JSON.stringify(call.args) },
-      }));
-      response.tool_calls.forEach((call, index) => { call.id = calls[index].id; });
-      messages.push(response);
-      await runBatch(calls, (id, content) => messages.push(new ToolMessage({ content, tool_call_id: id })));
+    if (response.toolCalls.length) {
+      const calls = response.toolCalls;
+      messages.push({ role: 'assistant', content: response.content, tool_calls: calls });
+      await runBatch(calls, (id, content) => messages.push({ role: 'tool', content, tool_call_id: id }));
       if (cancelled) return stop();
     } else {
       if (webOnly && typeof response.content === "string" && response.content.trim()) {
@@ -1555,7 +1482,7 @@ export async function draftWithChatModel(systemPrompt: string, request: string, 
     return stripPrivateReasoning(reply.content);
   }
 
-  const reply = await streamFromOllama(model, [new SystemMessage(systemPrompt), new HumanMessage(request)], () => {}, signal);
+  const reply = await streamFromOllama(model, [systemMessage(systemPrompt), userInput(request)], () => {}, signal);
   const { text, truncated } = splitTruncatedReply(reply);
   if (truncated) throw new Error('草稿超出模型输出长度，请缩短需求后重试。');
   return text;
@@ -1648,9 +1575,9 @@ export async function chatStream(
   }
 
   const messages = [
-    new SystemMessage(systemPrompt),
-    ...scopedHistory.map(toLC),
-    new HumanMessage(userMessage),
+    systemMessage(systemPrompt),
+    ...scopedHistory.map(localHistory),
+    userInput(userMessage),
   ];
 
   return streamFromOllama(route.model, messages, onToken, signal);

@@ -1,7 +1,7 @@
 {
   "name": "sage",
   "version": "1.0.0",
-  "description": "Sage - Local AI Agent with Electron + React + LangChain + Ollama",
+  "description": "Sage - Local AI Agent with Electron + React + Sage Agent Kernel + Ollama",
   "main": "./out/main/index.js",
   "scripts": {
     "postinstall": "node scripts/install-sqlite.mjs",
@@ -27,7 +27,7 @@
     "test:navigation-ui": "node scripts/test-navigation-ui.mjs && node scripts/test-composer-ui.mjs",
     "test:task-ui": "node scripts/test-task-workspace-ui.mjs",
     "test:pdf": "node --test scripts/test-pdf-reports.mjs scripts/test-report-images.mjs && node scripts/verify-pdf-layout.mjs",
-    "test:runtime": "node --test scripts/test-agent-runtime.mjs",
+    "test:runtime": "node --test scripts/test-agent-runtime.mjs scripts/test-model-contract.mjs",
     "evals:local": "node scripts/compare-local-models.mjs",
     "evals:baseline": "node scripts/local-baseline.mjs",
     "evals:strategies": "node scripts/compare-strategies.mjs",
@@ -49,11 +49,10 @@
     "dist:all": "electron-vite build && electron-builder -mwl"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "3.0.112",
+    "@ai-sdk/provider": "4.0.43",
     "@electron-toolkit/utils": "^3.0.0",
     "@lancedb/lancedb": "^0.19.1",
-    "@langchain/community": "^0.3.0",
-    "@langchain/core": "^0.3.0",
-    "@langchain/ollama": "^0.2.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@openuidev/react-headless": "0.20.8",
     "@openuidev/react-lang": "1.4.2",
@@ -65,7 +64,6 @@
     "better-sqlite3": "11.10.0",
     "ipaddr.js": "^2.5.0",
     "jszip": "3.10.1",
-    "langchain": "^0.3.0",
     "lucide-react": "0.562.0",
     "mammoth": "^1.12.0",
     "markdown-it": "^15.0.3",
@@ -85,7 +83,7 @@
     "yaml": "2.8.3",
     "yauzl": "3.4.0",
     "yazl": "3.3.1",
-    "zod": "^3.23.8",
+    "zod": "3.25.76",
     "zod-to-json-schema": "^3.25.2",
     "zustand": "4.5.7"
   },

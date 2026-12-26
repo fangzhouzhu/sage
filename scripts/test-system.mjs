@@ -225,7 +225,7 @@ test('tool timeout aborts the underlying signal', async () => {
 })
 
 test('every registered builtin tool has an explicit risk policy', () => {
-  const { load } = environment({ '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: handler }) } })
+  const { load } = environment()
   const { allTools } = load('src/main/tools/index.ts')
   const { toolPolicies } = load('src/main/tools/policy.ts')
   assert.ok(allTools.length > 20)
@@ -237,7 +237,7 @@ test('every registered builtin tool has an explicit risk policy', () => {
 })
 
 test('network tools expose only general search and page reading across registries', () => {
-  const { load } = environment({ '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: handler }) } })
+  const { load } = environment()
   const { webTools } = load('src/main/tools/webTools.ts')
   const { allTools } = load('src/main/tools/index.ts')
   const { OPENAI_COMPATIBLE_TOOLS } = load('src/main/openaiCompatible.ts')
@@ -405,7 +405,6 @@ test('read-only time and calculation requests use both built-in tools without te
   }]))
   const { load } = environment({
     '../tools': { allTools: tools }, '../tools/policy': { toolPolicies },
-    '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: handler }) },
   })
   const { currentTimeTool, calculatorTool } = load('src/main/tools/systemTools.ts')
   tools.push(currentTimeTool, calculatorTool)
@@ -443,7 +442,6 @@ test('ordinary chat lets the selected model decide when to search within network
   const policies = Object.fromEntries(['web_search', 'fetch_url', 'write_file'].map(name =>
     [name, { name, risk: [name === 'write_file' ? 'write' : 'network'], requiresConfirmation: false }]))
   const { load } = environment({
-    '@langchain/ollama': {}, '@langchain/core/messages': {},
     './tools': { allTools: tools }, '../tools': { allTools: tools },
     './tools/policy': { summarizeToolPolicies: () => '' },
     '../tools/policy': { toolPolicies: policies }, './rag': {},
@@ -495,7 +493,6 @@ test('chat pre-calls and model-proposed calls cannot bypass disabled network per
   const requests = [], results = []
   const tools = [{ name: 'fetch_url', invoke: async () => { calls++; return 'network result' } }]
   const { load } = environment({
-    '@langchain/ollama': {}, '@langchain/core/messages': {},
     './tools': { allTools: tools }, '../tools': { allTools: tools },
     './tools/policy': { summarizeToolPolicies: () => '' },
     '../tools/policy': { toolPolicies: { fetch_url: { risk: ['network'], requiresConfirmation: false } } },
@@ -527,7 +524,7 @@ for (const raw of ['null', '[]', '"上海"', '42', 'true', '{broken', '']) {
     let round = 0
     const executions = []
     const { load } = environment({
-      '@langchain/ollama': {}, '@langchain/core/messages': {}, './rag': {},
+      './rag': {},
       './tools': { allTools: [{ name: 'fetch_url' }] },
       './tools/policy': { summarizeToolPolicies: () => '' },
       './runtime/ToolExecutor': { executeTool: async (name, args) => {
@@ -560,7 +557,7 @@ for (const raw of ['null', '[]', '"上海"', '42', 'true', '{broken', '']) {
 test('safe answer retry bypasses the URL tool route', async () => {
   let modelCalls = 0
   const { load } = environment({
-    '@langchain/ollama': {}, '@langchain/core/messages': {}, './rag': {},
+    './rag': {},
     './tools': { allTools: [{ name: 'fetch_url' }] },
     './tools/policy': { summarizeToolPolicies: () => '' },
     './runtime/ToolExecutor': { executeTool: () => assert.fail('answer retry attempted to run a tool') },
@@ -594,7 +591,7 @@ for (const stage of ['pre-call', 'model-call', 'tool-call']) {
       let models = 0, tools = 0
       const cancel = () => { controller.abort(reason); if (rejects) throw reason }
       const { load } = environment({
-        '@langchain/ollama': {}, '@langchain/core/messages': {}, './rag': {},
+        './rag': {},
         './tools': { allTools: [{ name: 'fetch_url' }] },
         './tools/policy': { summarizeToolPolicies: () => '' },
         './runtime/ToolExecutor': { executeTool: async () => {
@@ -629,7 +626,6 @@ test('a model rejecting function calls can answer with the existing page content
   const requests = [], calls = [], tokens = []
   let toolRuns = 0
   const { load } = environment({
-    '@langchain/ollama': {}, '@langchain/core/messages': {},
     './tools': { allTools: [{ name: 'fetch_url' }] },
     './tools/policy': { summarizeToolPolicies: () => '' },
     './rag': {},

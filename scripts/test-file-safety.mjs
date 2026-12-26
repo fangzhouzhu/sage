@@ -23,7 +23,6 @@ function environment(extra = {}) {
   const handlers = {}
   const mocks = {
     electron: { app: { getPath: () => dir, getAppPath: () => dir, isPackaged: true }, ipcMain: { handle: (name, fn) => { handlers[name] = fn } }, shell: { trashItem: async target => fs.renameSync(target, path.join(outside, path.basename(target))) } },
-    '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: args => handler(config.schema.parse(args)) }) },
     './trace': { createTraceId: () => 'test', recordTrace: () => {}, previewTraceValue: value => String(value) },
     ...extra,
   }

@@ -109,21 +109,17 @@ test('after a model failure, a restored workflow rejects a new ID for a complete
 
 test('local calls get paired tool IDs and truncated Ollama replies are never executed', async () => {
   let executions = 0
-  const reply = { content: '', tool_calls: [{ name: 'write_file', args: { filePath: 'a', content: 'one' } }] }
-  const replies = [structuredClone(reply), null, { ...reply, response_metadata: { done_reason: 'length' } }]
-  class Ollama {
-    bindTools() { return this }
-    async invoke(messages) {
-      const next = replies.shift()
-      if (next) return next
-      assert.ok(messages.at(-1).tool_call_id)
-      assert.equal(messages.at(-1).tool_call_id, messages.at(-2).tool_calls[0].id)
-      return { content: 'done' }
-    }
+  let round = 0
+  async function standardTurn(base,model,messages) {
+    if (++round === 1) return {content:'', toolCalls:[call('local-call')]}
+    if (round === 3) throw new Error('本地模型的工具参数不完整')
+    assert.equal(messages.at(-1).tool_call_id, 'local-call')
+    assert.equal(messages.at(-1).tool_call_id, messages.at(-2).tool_calls[0].id)
+    return { content:'done', toolCalls:[] }
   }
   const local = createTsLoader({
     electron: { app: { getPath: () => os.tmpdir(), isPackaged: true } },
-    '@langchain/ollama': { ChatOllama: Ollama },
+    './runtime/standardModel': { standardTurn },
     './tools': { allTools: [{ name: 'write_file' }] }, './rag': {},
     './tools/policy': { summarizeToolPolicies: () => '' },
     './runtime/trace': { recordTrace: noop },

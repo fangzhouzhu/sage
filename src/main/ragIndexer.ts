@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { basename, extname, join, resolve } from "path";
 import * as fs from "fs";
 import { configuredEmbeddings } from "./ragEmbeddings";
-import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
+import { TextChunks } from "./runtime/textChunks";
 import mammoth from "mammoth";
 import pdf from "pdf-parse";
 import { BrowserWindow } from "electron";
@@ -230,7 +230,7 @@ async function indexDocumentAsync(
   });
   updateDocument(docId, { status: "chunking" });
 
-  const splitter = new RecursiveCharacterTextSplitter({
+  const splitter = new TextChunks({
     chunkSize,
     chunkOverlap,
   });

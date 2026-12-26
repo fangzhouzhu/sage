@@ -35,6 +35,7 @@ test('trusted projects persist independent modes and auto creates HTML without a
   const modes = load('src/main/runtime/approvalMode.ts')
   const { withProjectRoot } = load('src/main/runtime/projectContext.ts')
   modes.setApprovalMode('full')
+  modes.setApprovalMode('ask', 'task')
   const native = { action: 'create_file', target: 'page.html' }
   const create = () => run('create_file', { native, stdin: '<svg/>', confirm: undefined })
   const second = path.join(path.dirname(root), 'second')

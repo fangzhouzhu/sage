@@ -1,4 +1,4 @@
-import { type DynamicStructuredTool } from "@langchain/core/tools";
+import { type RegisteredTool } from "./registeredTool";
 import {
   appendFileTool,
   copyDirectoryTool,
@@ -82,7 +82,7 @@ export {
   generatePptxTool,
 };
 
-export const allTools: DynamicStructuredTool[] = [
+export const allTools: RegisteredTool[] = [
   readFileTool,
   writeFileTool,
   appendFileTool,

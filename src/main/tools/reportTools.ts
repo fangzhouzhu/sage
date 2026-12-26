@@ -1,4 +1,4 @@
-import { tool, type DynamicStructuredTool } from "@langchain/core/tools";
+import { tool, type RegisteredTool } from "./registeredTool";
 import { toolSchemas } from './schemas';
 import * as fs from "fs";
 import * as path from "path";
@@ -66,7 +66,7 @@ export const generatePptxTool = tool(
   },
 );
 
-export const reportTools: DynamicStructuredTool[] = [
+export const reportTools: RegisteredTool[] = [
   generatePdfTool,
   generatePptxTool,
 ];

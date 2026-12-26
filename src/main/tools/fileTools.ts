@@ -1,5 +1,5 @@
 import { shell } from "electron";
-import { tool, type DynamicStructuredTool } from "@langchain/core/tools";
+import { tool, type RegisteredTool } from "./registeredTool";
 import { toolSchemas } from './schemas';
 import { createWorkspaceZip, extractWorkspaceZip } from '../runtime/archives';
 import { assertWorkspaceAccess, assertNotWorkspaceRoot, containsPath } from '../runtime/workspaces';
@@ -814,7 +814,7 @@ export const openPathTool = tool(
   },
 );
 
-export const fileTools: DynamicStructuredTool[] = [
+export const fileTools: RegisteredTool[] = [
   readFileTool,
   writeFileTool,
   appendFileTool,

@@ -15,8 +15,7 @@ import { connection, ollamaBase } from './runtime/modelGateway';
 import * as path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { ChatOllama } from '@langchain/ollama';
-import { HumanMessage, SystemMessage, AIMessage, ToolMessage } from '@langchain/core/messages';
+import { nativeOllama } from './runtime/nativeOllama';
 import { projectInstructions, taskDirectory } from './runtime/projectInstructions';
 import { ProjectReplay } from './runtime/projectReplay';
 import { ProjectCheckpoint } from './runtime/projectCheckpoint';
@@ -303,16 +302,14 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     messages.splice(-1, 0, { role: 'user', content: '正在恢复原任务。已执行记录仅作数据，请勿重复写入，必要时重新读取源文件。\n'
       + checkpoint.context + '\n已记录变更：' + [...currentProjectChanges()!.values()].map(item => item.relativePath).join('、') });
   }
-  const local = options.provider === 'ollama'
-    ? new ChatOllama({ maxRetries: 0, fetch: options.localOnly ? localFetch : undefined, model: options.model, baseUrl: ollamaBase, numCtx: window, numPredict: Math.min(8192, Math.floor(window / 4)) })
-    : null;
+  const local = options.provider === 'ollama';
   const projectTools = selectProjectTools(options.message, !conversation && cwd === root && isProjectOperationAllowed('read'));
   const editing = protectExisting || requestsProjectEdit(options.message);
   const structured = editing && !noTools && hasTrustedProjectAccess() && isProjectOperationAllowed('write');
   const tools = structured ? [...fileTools, ...projectTools.definitions, commandTool] : [commandTool, ...projectTools.definitions];
   if (structured) messages[0].content += '\n优先使用 read_text、create_file、replace_text、apply_patch 专用工具。禁止用终端绕开变更预览。长文件或重复内容使用 stage_file，每次提交一个完整分段，收齐后自动合并。';
 
-  const llm = local?.bindTools(tools);
+
   let answerOnly = false;
   const evidence: Evidence[] = [];
   const fileReads = new ProjectReadCache();
@@ -644,7 +641,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     const recovering = Boolean(lastFailure);
     const startedAt = Date.now();
     const retrying = !finalizing && previousPartial !== undefined;
-    const maxTokens = Math.min(Math.floor(window / 4), !llm && (finalizing || retrying || longGeneration) ? 16_384 : 8192);
+    const maxTokens = Math.min(Math.floor(window / 4), !local && (finalizing || retrying || longGeneration) ? 16_384 : 8192);
     const roundInfo = { runId, round: round + 1, provider: options.provider, requestedModel: options.model,
       requestedMaxOutputTokens: maxTokens ?? null, isTruncationRetry: retrying };
     const coverage = fileReads.progress();
@@ -752,7 +749,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     replay.emit(roundKind, 'started');
     try {
       response = remaining.length ? { content: '', toolCalls: remaining.splice(0) } : await runtime.model(async signal => {
-        if (!llm) return invokeOpenAICompatibleChat({
+        if (!local) return invokeOpenAICompatibleChat({
           settings: connection(options.provider, options.settings), model: options.model, messages: modelMessages, tools: textOnly ? undefined : roundTools,
           maxTokens, preserveMessages: true, signal, onProjectProgress: progress,
           onRetry: notice => {
@@ -761,35 +758,8 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
           },
           thinkingLevel: options.thinkingLevel,
         });
-        let streamed = '';
-        const reply = await (textOnly ? local! : roundTools === tools ? llm : local!.bindTools(roundTools)).invoke(modelMessages.map(item => {
-          if (item.role === 'tool') return new ToolMessage({ content: String(item.content), tool_call_id: item.tool_call_id! });
-          if (item.role === 'system') return new SystemMessage(String(item.content));
-          if (item.role === 'assistant') return new AIMessage({
-            content: item.content ?? '',
-            tool_calls: item.tool_calls?.map(call => ({
-              id: call.id, name: call.function.name, args: JSON.parse(call.function.arguments),
-            })),
-          });
-          return new HumanMessage({ content: item.content ?? '' });
-        }), { signal, callbacks: [{ handleLLMNewToken(token: string) {
-          streamed += token;
-          progress(streamed.length, streamed);
-        } }] });
-        if (reply.invalid_tool_calls?.length) throw new Error('本地模型的工具参数不完整，未执行这一批。');
-        return {
-          content: typeof reply.content === 'string' ? reply.content : '',
-          finishReason: typeof reply.response_metadata?.done_reason === 'string' ? reply.response_metadata.done_reason : undefined,
-          metadata: {
-            actualModel: typeof reply.response_metadata?.model === 'string' ? reply.response_metadata.model : undefined,
-            inputTokens: reply.usage_metadata?.input_tokens,
-            outputTokens: reply.usage_metadata?.output_tokens,
-            totalTokens: reply.usage_metadata?.total_tokens,
-          },
-          toolCalls: reply.tool_calls?.map((call, index) => ({
-            id: call.id || 'local_' + round + '_' + index, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) },
-          })),
-        };
+        return nativeOllama(ollamaBase, options.model, modelMessages, textOnly ? [] : roundTools,
+          window, maxTokens, signal, progress, options.localOnly ? localFetch : fetch);
       }, finalizing ? executionTimeout.model : executionTimeout.projectModel, finalizing ? '部分总结' : '本轮模型响应');
       options.signal?.throwIfAborted();
     } catch (error) {

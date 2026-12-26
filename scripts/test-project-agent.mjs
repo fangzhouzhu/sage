@@ -20,7 +20,6 @@ function environment(replies = [], overrides = {}) {
   const events = [], modelEvents = [], requests = [], approvals = []
   const load = createTsLoader({
     electron: { app: { getPath: () => path.join(dir, 'data'), getAppPath: () => process.cwd(), isPackaged: true } },
-    '@langchain/core/tools': { tool: (handler, config) => ({ ...config, invoke: args => handler(config.schema.parse(args)) }) },
     './trace': { createTraceId: () => 'test', recordTrace: () => {}, previewTraceValue: String },
     './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async options => {
       requests.push({ ...options, messages: options.messages.slice() })

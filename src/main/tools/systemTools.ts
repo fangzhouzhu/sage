@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { tool, type DynamicStructuredTool } from "@langchain/core/tools";
+import { tool, type RegisteredTool } from "./registeredTool";
 import { clipboard } from "electron";
 import { toolSchemas } from './schemas';
 
@@ -482,7 +482,7 @@ export const listSpecialFolderTool = tool(
   },
 );
 
-export const systemTools: DynamicStructuredTool[] = [
+export const systemTools: RegisteredTool[] = [
   osInfoTool,
   currentTimeTool,
   calculatorTool,

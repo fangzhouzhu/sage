@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import { buildQueryTokens, keywordScore } from "./ragKeywords";
-import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
+import { TextChunks } from "./runtime/textChunks";
 import mammoth from "mammoth";
 import pdf from "pdf-parse";
 
@@ -89,7 +89,7 @@ export async function ingestFile(filePath: string): Promise<RagFileMeta> {
     throw new Error("未能提取文字，请检查文档内容");
   }
 
-  const splitter = new RecursiveCharacterTextSplitter({
+  const splitter = new TextChunks({
     chunkSize: 900,
     chunkOverlap: 0,
   });
