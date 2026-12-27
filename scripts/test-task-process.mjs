@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { fork } from 'node:child_process'
 import { createTsLoader } from './lib/load-typescript.mjs'
 
 function fixture(t){
@@ -64,15 +65,22 @@ test('abort during planning prevents any tool dispatch',async t=>{
 test('old worker excludes a new release before migration, history and claimed slot survive handoff',async t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'sage-upgrade-'))
   const file=path.join(root,'tasks.json')
-  const open=()=>createTsLoader()('src/main/runtime/taskProcess.ts').startTaskProcess(path.resolve('out/main/taskWorker.js'),root)
-  const a=open(), b=open()
+  const open=dir=>{
+    const mocks=dir?{'node:child_process':{fork:(file,args,options)=>fork(file,args,{
+      ...options,cwd:root,windowsHide:true,execPath:path.resolve(dir,'Sage.exe')
+    })}}:{}
+    const file=dir?path.resolve(dir,'resources/app.asar/out/main/taskWorker.js'):path.resolve('out/main/taskWorker.js')
+    return createTsLoader(mocks)('src/main/runtime/taskProcess.ts').startTaskProcess(file,root)
+  }
+  const a=open(process.env.SAGE_TEST_PACKAGE_A), b=open(process.env.SAGE_TEST_PACKAGE_B)
   t.after(async()=>{await Promise.all([a,b].map(w=>new Promise(resolve=>{if(!w.child)return resolve();w.child.once('exit',resolve);w.close()})));fs.rmSync(root,{recursive:true,force:true,maxRetries:8})})
   const store=createTsLoader()('src/main/database/tasks.ts')
   console.log('worker SQLite',await a.probe())
   store.loadTaskStore(file)
   const state=createTsLoader()('src/main/runtime/taskWorkflow.ts').newWorkflow()
+  state.eventSequence=1
   state.events=[{kind:'tool',status:'completed'}]
-  const due=Date.now()-100
+  const due=+new Date(2026,11,14,9)
   await a.save(file,[{id:'history',_workflow:state}])
   const start=async w=>{await w.probe();return store.loadTaskStore(file)}
   let runs=0
@@ -81,7 +89,7 @@ test('old worker excludes a new release before migration, history and claimed sl
     '../taskRunner':{hasScheduleInProgress:()=>false,createAndRunTask:()=>String(++runs)}
   })('src/main/runtime/automation.ts')
   const plan={name:'fixture',prompt:'fixture',time:'09:00',frequency:'daily',weekday:1}
-  const slot=+new Date(2026,11,14,9)
+  const slot=due
   const old=scheduler()
   old.updateSchedule({action:'save',plan},slot-1000)
   await assert.rejects(start(b),/已有后台进程/)
@@ -91,8 +99,13 @@ test('old worker excludes a new release before migration, history and claimed sl
   a.close()
   await exit
   const rows=await start(b)
+  console.log('successor SQLite',await b.probe())
   scheduler().dispatchDue(slot+1000)
   assert.equal(runs,1)
+  const {default:Database}=await import('better-sqlite3')
+  const db=new Database(path.join(root,'tasks.sqlite'),{readonly:true})
+  try{assert.equal(db.prepare('SELECT count(*) FROM task_events WHERE run=?').pluck().get(state.runId),1)}
+  finally{db.close()}
   assert.deepEqual(structuredClone(rows[0]._workflow.events),state.events)
   assert.equal(rows.filter(t=>t.scheduledAt===due).length,1)
 })

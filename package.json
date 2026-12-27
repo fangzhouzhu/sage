@@ -3,7 +3,17 @@
   "version": "1.0.0",
   "description": "Sage - Local AI Agent with Electron + React + Sage Agent Kernel + Ollama",
   "main": "./out/main/index.js",
+  "packageManager": "npm@11.17.0",
+  "allowScripts": {
+    "better-sqlite3": false,
+    "@openuidev/lang-core": false,
+    "esbuild": true,
+    "electron-winstaller": true
+  },
   "scripts": {
+    "test:entry": "node scripts/test-entry.mjs",
+    "test:native": "node scripts/probe-worker.mjs",
+    "verify": "node scripts/verify.mjs",
     "postinstall": "node scripts/install-sqlite.mjs",
     "test:wechat-settings-ui": "node scripts/test-wechat-settings-ui.mjs",
     "test:appearance-ui": "node scripts/test-appearance-ui.mjs",
@@ -42,6 +52,7 @@
     "test:knowledge": "node --test scripts/test-rag-rebuild.mjs scripts/test-evidence.mjs",
     "test:readiness": "node --test scripts/test-capabilities.mjs scripts/test-conversation-persistence.mjs scripts/test-local-agent.mjs",
     "test:trust": "node --test scripts/test-credentials.mjs scripts/test-shutdown.mjs",
+    "evals:kernel": "node scripts/kernel-evals.mjs",
     "evals": "node scripts/run-evals.mjs",
     "evals:coding": "node scripts/run-coding-evals.mjs",
     "test:coding-evals": "node --test scripts/test-coding-evals.mjs",

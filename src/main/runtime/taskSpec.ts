@@ -5,7 +5,10 @@ import { literalAnswer } from './taskRequirements'
 export function taskSpec(task: Task) {
   const policy = task.strategy ?? resolveTaskStrategy(task.prompt)
   const state = task._workflow
+  // Only explicit imperative file operations have these deterministic receipts.
+  const action = /^(?:请)?(?:帮我)?(移动|删除|复制)(?:这个|指定的|该)?文件(?:[：:\s]|$)/.exec(task.prompt.trim())?.[1]
   const acceptance = {
+    action,
     ...task.artifactRequirements, minSources: policy.minSources, minHosts: policy.minHosts,
     official: policy.requireOfficialSource, evidence: policy.evidenceRequired,
     json: literalAnswer(task.prompt) === undefined && !task.artifactRequirements?.requireFile &&
@@ -22,13 +25,20 @@ export function taskSpec(task: Task) {
     evidence: (task.evidence ?? []).map(({url,fetchedAt})=>({url,fetchedAt})),
     files: [...task.outputFiles], receipts: Object.keys(state?.receipts ?? {}),
     repairs: state?.repairs ?? 0, attempt: task.attempts?.length ?? 0,
-    checks: task.verification?.checks ?? [], retryable: !!task.workflow?.recoverable && !state?.pending?.mutating && task.status!=='completed'
+    checks: task.verification?.checks ?? [], retryable: !!task.workflow?.recoverable && !state?.pending?.mutating && ['blocked','failed','paused'].includes(task.status)
   }
 }
 
 export function verifySpec(task: Task) {
   const {acceptance} = taskSpec(task)
   const checks: {ok:boolean;message:string}[] = []
+  if (acceptance.action) {
+    const verb=acceptance.action
+    const tool=verb==='移动'?'move_file':verb==='复制'?'copy_file':'delete_file'
+    const ok=!!task._workflow?.steps?.some(step=>step.name===tool && step.status==='completed' &&
+      task._workflow?.receipts[step.callId]?.startsWith('文件'+verb+'成功：'))
+    checks.push({ok,message:'文件'+verb+(ok?'操作已有完成回执':'操作缺少完成回执')})
+  }
   if (acceptance.json) {
     try {
       const value = JSON.parse(task.result)

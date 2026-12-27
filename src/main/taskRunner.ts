@@ -278,6 +278,7 @@ function getWebContents(): Electron.WebContents | null {
 }
 
 function pushUpdate(task: Task): void {
+  if (task.spec) task.spec = taskSpec(task);
   const wc = getWebContents();
   if (wc && !wc.isDestroyed()) {
     wc.send("task:update", toTaskSnapshot(task));

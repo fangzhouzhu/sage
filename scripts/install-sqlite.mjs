@@ -8,6 +8,7 @@ const probe = spawnSync(require('electron'), ['-e', `
   const db = require('better-sqlite3')(':memory:')
   db.exec('BEGIN; CREATE TABLE probe(id INTEGER); INSERT INTO probe VALUES(1); COMMIT')
   if (db.prepare('SELECT id FROM probe').get().id !== 1) throw Error('SQLite probe failed')
+  console.log('SQLite',db.prepare('SELECT sqlite_version()').pluck().get())
   db.close()
   console.log('SQLite verified on Electron', process.versions.electron, 'ABI', process.versions.modules)
 `], {

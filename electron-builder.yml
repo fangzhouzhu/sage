@@ -4,8 +4,9 @@ directories:
   buildResources: build
   output: dist
 files:
-  - out/**
-  - "!out/baseline-*/**"
+  - out/main/**
+  - out/preload/**
+  - out/renderer/**
   - node_modules/**
   - "!node_modules/.cache/**"
   - "!**/*.md"

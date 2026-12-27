@@ -19,6 +19,7 @@ const { checkPage, scenario, previewLocalHtml } = require('./check.cjs')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
+app.disableHardwareAcceleration()
 app.setPath('userData', __dirname)
 app.on('window-all-closed', () => {})
 app.whenReady().then(async () => {

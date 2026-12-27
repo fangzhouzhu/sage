@@ -16,3 +16,13 @@ test('partial delivery is distinct from success, pending effects cannot retry',(
   const blocked={...task,status:'blocked',workflow:{recoverable:true},_workflow:{pending:{mutating:true}}}
   assert.equal(taskSpec(blocked).retryable,false)
 })
+
+
+test('a claim about moving a file must have a matching completed tool receipt',()=>{
+  const task={prompt:'移动文件：a 到 b',result:'文件移动成功：a -> b',outputFiles:[]}
+  assert.equal(verifySpec(task)[0].ok,false)
+  task._workflow={steps:[{name:'move_file',status:'completed',callId:'m'}],receipts:{m:task.result}}
+  assert.equal(verifySpec(task)[0].ok,true)
+  task._workflow.steps[0].status='denied'
+  assert.equal(verifySpec(task)[0].ok,false)
+})

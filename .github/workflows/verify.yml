@@ -1,0 +1,31 @@
+name: Sage verification
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      ELECTRON_MIRROR: https://github.com/electron/electron/releases/download/
+      ELECTRON_BUILDER_BINARIES_MIRROR: https://github.com/electron-userland/electron-builder-binaries/releases/download/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm install --global npm@11.17.0
+      - run: npm ci
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run verify
+      - if: runner.os != 'Linux'
+        run: npm run verify
+      - run: npx --no-install electron-builder --dir --publish never
+      - if: runner.os == 'Windows'
+        run: node scripts/probe-worker.mjs dist/win-unpacked

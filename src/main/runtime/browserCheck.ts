@@ -43,7 +43,7 @@ function isolatedPage(runId: string, html: string, scripts: boolean) {
     '<!doctype html><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + html);
   isolated.webRequest.onBeforeRequest((request, done) => done({ cancel: request.resourceType !== 'mainFrame' || request.url !== url }));
   const win = new BrowserWindow({ show: false, width: 1000, height: 600, useContentSize: true,
-    webPreferences: { session: isolated, sandbox: true, contextIsolation: true, nodeIntegration: false,
+    webPreferences: { session: isolated, offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false,
       webSecurity: true, webviewTag: false, devTools: false, backgroundThrottling: false, disableDialogs: true } });
   const wc = win.webContents;
   wc.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -53,6 +53,17 @@ function isolatedPage(runId: string, html: string, scripts: boolean) {
     isolated.webRequest.onBeforeRequest(null);
     await isolated.clearStorageData();
   } };
+}
+
+async function captureFrame(wc: Electron.WebContents) {
+  // On Windows the first compositor frame may arrive after did-finish-load.
+  for (let i=0;i<12 && !wc.isDestroyed();i++) {
+    wc.invalidate();
+    await new Promise(resolve=>setTimeout(resolve,50));
+    const image=await wc.capturePage(undefined,{stayHidden:true,stayAwake:true}).catch(()=>undefined);
+    if (image && !image.isEmpty()) return image;
+  }
+  throw new Error('页面截图为空。');
 }
 
 // Automatic checks never run page scripts, save screenshots or send markup
@@ -68,8 +79,8 @@ export async function previewLocalHtml(html: string, signal?: AbortSignal, thumb
       if ((!result.elements && !result.text) || (/<svg[\s>]/i.test(html) && !result.svg)) throw new Error('页面没有正文元素或 SVG 布局尺寸为零。');
       if (thumbnail) {
         // An unavailable compositor must not turn a successful layout check into a failure.
-        const image = await runWithSignal(() => page.wc.capturePage(), {
-          signal: abort, timeoutMs: 1500, label: '静态布局缩略图',
+        const image = await runWithSignal(() => captureFrame(page.wc), {
+          signal: abort, timeoutMs: 3500, label: '静态布局缩略图',
         }).catch(() => undefined);
         abort.throwIfAborted();
         if (image && !image.isEmpty()) {
@@ -89,7 +100,7 @@ export async function checkPage(runId: string, directory: string, html: string, 
   const save = () => writeFileSync(join(directory, 'assertions.json'), JSON.stringify({ runId, records }, null, 2));
   const capture = async (action: string, passed: boolean) => {
     const step = records.length;
-    const image = await wc.capturePage();
+    const image = await captureFrame(wc);
     if (image.isEmpty()) throw new Error('页面截图为空。');
     const screenshot = step + '.png';
     writeFileSync(join(directory, screenshot), image.toPNG());

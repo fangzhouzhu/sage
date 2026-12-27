@@ -18,7 +18,7 @@ export type ToolReceipt = {
 };
 // Optional on disk so existing v2 task checkpoints remain readable.
 export type RunEvent = {
-  runId: string; stepId: string; attempt: number; timestamp: number; round: number;
+  runId: string; stepId: string; callId?: string; attempt: number; timestamp: number; round: number;
   kind: 'run' | 'round' | 'model' | 'tool' | 'phase';
   status: Status | 'started' | 'paused' | 'resumed' | 'activity' | 'closed';
   payload: { durationMs?: number; tokens?: number; phase?: string };
@@ -81,11 +81,11 @@ export class AgentRuntime {
     this.event('run', state.eventSequence ? 'resumed' : 'started');
   }
 
-  event(kind: RunEvent['kind'], status: RunEvent['status'], payload: RunEvent['payload'] = {}, stepId?: string, attempt = 1) {
+  event(kind: RunEvent['kind'], status: RunEvent['status'], payload: RunEvent['payload'] = {}, stepId?: string, attempt = 1, callId?: string) {
     const s = this.state;
     s.eventSequence = (s.eventSequence ?? 0) + 1;
     const event: RunEvent = { runId: s.runId, stepId: stepId ?? s.runId + '/event/' + s.eventSequence,
-      timestamp: Date.now(), round: s.round, attempt, kind, status, payload };
+      timestamp: Date.now(), round: s.round, ...(callId ? {callId} : {}), attempt, kind, status, payload };
     const events = s.events ??= [];
     events.push(event);
     if (events.length > 128) events.shift();
@@ -163,7 +163,7 @@ export class AgentRuntime {
       const receipt = { runId, round, stepId, callId: call.id, name, status, effect, attempt,
         timestamp, payload: { tool: name, round }, durationMs: timestamp - started };
       steps.push(receipt);
-      this.event('tool',status,{ durationMs: receipt.durationMs },stepId,attempt);
+      this.event('tool',status,{ durationMs: receipt.durationMs },stepId,attempt,call.id);
       this.observe?.(receipt);
       return receipt;
     };
