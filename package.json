@@ -53,6 +53,7 @@
     "test:knowledge": "node --test scripts/test-rag-rebuild.mjs scripts/test-evidence.mjs",
     "test:readiness": "node --test scripts/test-capabilities.mjs scripts/test-conversation-persistence.mjs scripts/test-local-agent.mjs",
     "test:trust": "node --test scripts/test-credentials.mjs scripts/test-shutdown.mjs",
+    "evals:outcomes": "node scripts/eval-outcomes.mjs",
     "evals:kernel": "node scripts/kernel-evals.mjs",
     "evals": "node scripts/run-evals.mjs",
     "evals:coding": "node scripts/run-coding-evals.mjs",

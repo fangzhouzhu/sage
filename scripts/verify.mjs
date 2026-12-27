@@ -1,7 +1,7 @@
 import {spawnSync} from 'node:child_process'
 import {createRequire} from 'node:module'
 const scripts=createRequire(import.meta.url)('../package.json').scripts
-const list=['typecheck','build',...Object.keys(scripts).filter(k=>k.startsWith('test:')),'evals','evals:kernel','evals:coding','evals:engineering']
+const list=['typecheck','build',...Object.keys(scripts).filter(k=>k.startsWith('test:')),'evals','evals:kernel','evals:outcomes','evals:coding','evals:engineering']
 const failed=[]
 for(const name of list){
   const start=Date.now()
