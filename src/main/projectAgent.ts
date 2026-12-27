@@ -279,7 +279,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
   const created = checkpoint?.created ?? new Set<string>();
   const reference = projectReference();
   const knowledge = checkpoint?.knowledge();
-  const { recent: recentHistory, omitted } = prepareHistory(options.history);
+  const { recent: recentHistory, omitted } = prepareHistory(options.history,undefined,options.message);
   const inherited = constraints(options.history.filter((item, i) => i < omitted || item.content.length > 8000));
   const store = currentProjectStore();
   const policy = budgetPolicy(store, options.provider, options.model);

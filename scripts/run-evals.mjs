@@ -9,7 +9,8 @@ let chunks = [];
 const load = createTsLoader({
   './projectAgent': { chatWithProjectAgent: () => { throw new Error('Unexpected project execution in chat eval'); } },
   './tools': { allTools: [] }, './tools/policy': { summarizeToolPolicies: () => '' },
-  '../tools/policy': { toolPolicies: {} },
+  '../tools/policy': { toolPolicies: {write_file:{risk:['write']}} },
+  './runtime/logger': {writeAppLog(){}},
   './runtime/trace': { createTraceId: () => 'eval', recordTrace: () => {} },
   './runtime/ToolExecutor': { executeTool: async (name, args) => { executedTools.push({ name, args }); return { result: '模拟工具返回的事实' }; } },
   './rag': { retrieveRelevantChunks: async () => chunks, listRagFiles: () => [{ id: 'active', name: '项目总结.md' }, { id: 'removed', name: '已移除文档.md' }] },
@@ -21,7 +22,7 @@ const load = createTsLoader({
 });
 const { resolveRouteDecision } = load('src/main/routing.ts');
 const agent = load('src/main/agent.ts');
-agent.applyModelSettings({ agentProvider: 'openai-compatible', ragProvider: 'openai-compatible', online: { baseUrl: 'https://mock.invalid/v1', apiKey: 'mock' } });
+agent.applyModelSettings({ chatProvider:'openai-compatible', agentProvider: 'openai-compatible', ragProvider: 'openai-compatible', online: { baseUrl: 'https://mock.invalid/v1', apiKey: 'mock' } });
 
 for (const item of read('evals/agent-routing.json')) {
   const options = item.context ?? {};

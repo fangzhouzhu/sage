@@ -22,14 +22,14 @@ const pool=runtime('taskScheduler'), guard=runtime('toolGuard'), errors=runtime(
 const keywords='src/main/ragKeywords.ts', html='src/renderer/index.html', launcher='build/sandbox/RestrictedNode.cs'
 const panel=ui('PanelResize.tsx'), button=ui('TaskAction.module.css'), select=ui('ProjectSelect.module.css')
 for (const [file,id,question,answer] of [
-  [chat,'history','默认历史字符预算','24000'],[chat,'recent','最多保留几个近期条目','6'],
+  [chat,'history','默认历史字符预算','24000'],[chat,'recent','不提供查询时最多保留几个近期条目','6'],
   [chat,'extract','早期问题每条摘录上限','180'],[pool,'parallel','默认并行上限','2'],
   [guard,'repeat','重复调用最多允许几次','2'],[shared('skillCreator'),'skill','技能请求上限','4000'],
   [shared('legacyProfile'),'legacy','重命名前的配置目录名','centibot'],
   [shared('builtinSkills'),'builtin','前端设计技能 ID','builtin:frontend-design'],
-  [shared('appearance'),'linen','linen 深色背景色','#2c2520'],
+  [shared('appearance'),'linen','linen 深色背景色','#1a1612'],
   [preview,'svg','SVG 预览类型','html'],[runtime('filePreview'),'mime','ico 的 MIME 值','image/x-icon'],
-  [runtime('modelGateway'),'timeout','普通模型请求超时毫秒数','120_000'],
+  [runtime('modelTransport'),'timeout','普通模型请求超时毫秒数','120_000'],
   [errors,'unknown','缺省错误代码','UNKNOWN_ERROR'],[launcher,'heap','Node 老生代上限 MB','256'],
   [html,'locale','页面语言','zh-CN'],[html,'bootstrap','模块入口路径','/src/main.tsx'],
   [panel,'aria','分隔器 aria-orientation','vertical'],[select,'menu','菜单宽度上限含单位','280px'],
@@ -43,7 +43,7 @@ for (const [file,id,question,answer] of [
 // [original expression, injected regression, requirement]. The oracle is the
 // unmodified repository file. The same regression also drives fault scenarios.
 const bugs = [
-  [chat,'recent','recent.length < 6','recent.length <= 6','近期条目上限为六条'],
+  [chat,'recent','recent.length < limit','recent.length <= limit','近期条目数量不得超过 limit'],
   [chat,'budget','left -= content.length','left += content.length','每条消息从余额扣除长度'],
   [chat,'order','recent.unshift','recent.push','倒序扫描后保持时间正序'],
   ['scripts/lib/model-comparison.mjs','elapsed',"elapsedMs:sum('elapsedMs')","elapsedMs:sum('attempts')",'累计耗时必须读取 elapsedMs 字段'],

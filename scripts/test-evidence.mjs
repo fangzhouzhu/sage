@@ -74,3 +74,11 @@ test('same-name evidence uses the shortest unique parent across Windows and POSI
   assert.equal(sourceLabel(sources[1], sources), 'other/docs/sync.txt')
   assert.equal(sourceLabel(sources[0], [sources[0], sources[0]]), 'sync.txt')
 })
+
+
+test('reranking prefers exact phrases and locates them inside the cited chunk',()=>{
+  const {rerank}=createTsLoader()('src/main/ragRetriever.ts')
+  const results=rerank([{content:'alpha and beta',score:.86},{content:'see alpha beta',score:.81}],'alpha beta')
+  assert.equal(results[0].matchOffset,4)
+  assert.equal(results[0].content,'see alpha beta')
+})

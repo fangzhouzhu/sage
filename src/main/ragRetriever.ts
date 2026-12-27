@@ -14,6 +14,7 @@ export interface RetrievedChunk {
   updatedAt?: number;
   content: string;
   score: number;
+  matchOffset?: number;
 }
 
 const MIN_RELEVANCE_SCORE = 0.6;
@@ -79,7 +80,7 @@ export async function retrieveFromKbs(
     }
   }
 
-  results.sort((a, b) => b.score - a.score);
+  rerank(results,query);
   const seen = new Set<string>();
   const relevant = results.filter(item => {
     const key = item.documentId + ":" + item.content;
@@ -98,6 +99,20 @@ export async function retrieveFromKbs(
     originalPath: item.originalPath,
     updatedAt: item.updatedAt,
     content: item.content,
-    score: item.score,
+    score: item.score, matchOffset:item.matchOffset,
   }));
+}
+
+
+export function rerank<T extends {content:string;score:number;matchOffset?:number}>(items:T[],query:string) {
+  const phrase=query.trim().toLowerCase()
+  const terms=buildQueryTokens(query).filter(t=>t.length>=2).slice(0,64)
+  for(const item of items){
+    const text=item.content.toLowerCase()
+    const exact=phrase.length>=2 ? text.indexOf(phrase) : -1
+    const hits=terms.map(t=>text.indexOf(t)).filter(n=>n>=0)
+    if(exact>=0 || hits.length) item.matchOffset=exact>=0 ? exact : Math.min(...hits)
+    item.score=.84*item.score+.1*Number(exact>=0)+.06*hits.length/Math.max(1,terms.length)
+  }
+  return items.sort((a,b)=>b.score-a.score)
 }

@@ -74,3 +74,12 @@ test('explicit skill id wins and a deleted or disabled selection never falls bac
   assert.throws(()=>matchSkillForInput('检查', skills, 'qa'),/停用/)
   assert.throws(()=>matchSkillForInput('检查', skills, 'missing'),/删除/)
 })
+
+
+test('query-aware history retains early constraints and scales recent turns with budget',()=>{
+  const rows=Array.from({length:100},(_,i)=>({role:i%2?'assistant':'user',content:i?'entry '+i:'必须保留目标'}))
+  const small=prepareHistory(rows,1600,'目标')
+  assert.match(small.notes,/保留目标/)
+  assert.ok(small.characters<=1600)
+  assert.ok(prepareHistory(rows,8000,'目标').recent.length>small.recent.length)
+})

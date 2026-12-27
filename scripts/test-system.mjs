@@ -1008,6 +1008,10 @@ test('manual memory stays scoped to a project root and only enabled notes enter 
   assert.equal(memory.loadMemory('one').kbIds.length, 1)
   assert.equal(memory.loadMemory('two').project.text, '')
   assert.equal(memory.loadMemory().personal.text, '偏好')
+  assert.ok(memory.loadMemory().personal.updatedAt)
+  assert.equal(memory.privateMemory(state,['openai-compatible']).personal.text,'')
+  assert.equal(memory.privateMemory(state,['ollama'],'https://remote.invalid').kbIds.length,0)
+  assert.equal(memory.privateMemory(state,['ollama'],'http://localhost:11434').personal.text,'偏好')
   root = '/second'
   assert.equal(memory.loadMemory('one').kbIds.length, 0)
   state.personal.enabled = false

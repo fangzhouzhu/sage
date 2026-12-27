@@ -1165,7 +1165,7 @@ export async function chatWithAgent(
     }
   }
 
-  history = prepareHistory(history).recent;
+  history = prepareHistory(history,undefined,userMessage).recent;
   if (!webOnly && !hasUsableRecommendationEvidence(userMessage, preResults)) {
     const safeReply = buildWeakEvidenceRecommendationReply();
     onToken(safeReply);
@@ -1533,7 +1533,7 @@ export async function chatStream(
   );
   const scopedHistory = useLightweightPrompt
     ? history.slice(-2)
-    : prepareHistory(history).recent;
+    : prepareHistory(history,undefined,userMessage).recent;
 
   if (route.provider === "openai-compatible") {
     const systemPrompt = useLightweightPrompt

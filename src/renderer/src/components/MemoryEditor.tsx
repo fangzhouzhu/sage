@@ -19,7 +19,7 @@ export default function MemoryEditor({ project }: { project: Project | null }) {
   if (!draft) return <p role="status">{status || '正在读取记忆…'}</p>
   const update = (change: Partial<MemorySettings>) => { setDraft({ ...draft, ...change }); setStatus('尚未保存') }
   return <>
-    <p className={styles.muted}>手动填写，保存在本机。启用后将随对话发送给所选模型，请勿填写密钥。清空后保存可移除记忆。</p>
+    <p className={styles.muted}>手动填写，保存在本机。仅当对话、任务和检索模型均使用本机 Ollama 时自动附加启用的记忆和项目知识库，请勿填写密钥。清空后保存可移除记忆。</p>
     {(['personal', 'project'] as const).map(key => {
       if (key === 'project' && !project) return null
       const value = draft[key]
@@ -29,7 +29,7 @@ export default function MemoryEditor({ project }: { project: Project | null }) {
         <FormTextarea aria-label={name} maxLength={4000} value={value.text}
           placeholder={key === 'personal' ? '例如，使用中文，先给结论。' : '记录构建命令、项目规范和已验证的解决方法。'}
           onChange={e => update({ [key]: { ...value, text: e.target.value } })} />
-        <span className={styles.muted}>{value.text.length} / 4000</span>
+        <span className={styles.muted}>{value.text.length} / 4000{value.updatedAt ? ' · 手动更新于 ' + new Date(value.updatedAt).toLocaleString() : ''}</span>
       </section>
     })}
     {project && <section className={styles.card}>

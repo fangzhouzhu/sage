@@ -15,7 +15,7 @@
       }
     ],
     "expectedPromptIncludes": [
-      "[1] Source: 项目总结.md",
+      "[1] 项目总结.md",
       "缩短交付周期",
       "句末引用证据编号",
       "依据",

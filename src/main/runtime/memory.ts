@@ -14,9 +14,10 @@ const file = () => join(dataRoot(), 'memory.json')
 const read = () => readJsonWithBackup<Store>(file(), { projects: {} })
 const key = (id: string) => createHash('sha256').update(JSON.stringify([id, getProject(id).root])).digest('hex')
 const blank = () => ({ enabled: false, text: '' })
-function validate(note: MemoryNote) {
+function validate(note: MemoryNote, old?: MemoryNote) {
   if (typeof note?.text !== 'string' || note.text.length > 4000 || typeof note.enabled !== 'boolean') throw new Error('记忆内容无效或超过 4000 字。')
-  return { text: note.text.trim(), enabled: note.enabled && !!note.text.trim() }
+  if (old?.text===note.text.trim() && old.enabled===note.enabled) return old
+  return { source:'manual' as const, updatedAt:Date.now(), text: note.text.trim(), enabled: note.enabled && !!note.text.trim() }
 }
 
 export function loadMemory(id?: string): MemorySettings {
@@ -28,16 +29,28 @@ export function loadMemory(id?: string): MemorySettings {
 export function saveMemory(id: string | undefined, value: MemorySettings) {
   if (isRestorePending()) throw new Error('请先重启应用。')
   const store = read()
-  store.personal = validate(value.personal)
+  store.personal = validate(value.personal,store.personal)
   if (id) {
     if (!Array.isArray(value.kbIds) || value.kbIds.length > 30 || value.kbIds.some(k => typeof k !== 'string' || !k || k.length > 160)) throw new Error('知识库选择无效。')
-    store.projects[key(id)] = { project: validate(value.project), kbIds: [...new Set(value.kbIds)] }
+    store.projects[key(id)] = { project: validate(value.project,store.projects[key(id)]?.project), kbIds: [...new Set(value.kbIds)] }
   }
   atomicWriteJsonSync(file(), JSON.stringify(store))
   return loadMemory(id)
 }
 
-export function memoryPrompt(value: MemorySettings) {
-  return [value.personal.enabled && '个人偏好：' + value.personal.text, value.project.enabled && '当前项目约定：' + value.project.text]
+export function privateMemory(value: MemorySettings, providers: string[], url=process.env.SAGE_OLLAMA_URL || 'http://localhost:11434') {
+  try {
+    const target = new URL(url)
+    if (['localhost','127.0.0.1','[::1]'].includes(target.hostname) && providers.every(p=>p==='ollama')) return value
+  } catch { /* fail closed */ }
+  return {personal:blank(),project:blank(),kbIds:[] as string[]}
+}
+
+export function memoryPrompt(value: MemorySettings, query='') {
+  const terms=query.toLowerCase().match(/[a-z0-9]{3,}|[\u3400-\u9fff]{2}/g)?.slice(0,32) ?? []
+  const recall=(text:string)=>text.split(/\r?\n/).map((line,i)=>({line,
+    score:(i===0 ? 1 : 0)+terms.filter(t=>line.toLowerCase().includes(t)).length}))
+    .sort((a,b)=>b.score-a.score).map(r=>r.line).join('\n').slice(0,1200)
+  return [value.personal.enabled && '个人偏好：' + recall(value.personal.text), value.project.enabled && '当前项目约定：' + recall(value.project.text)]
     .filter(Boolean).join('\n')
 }

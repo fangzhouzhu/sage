@@ -94,7 +94,7 @@ import { startTaskProcess, taskProcess } from './runtime/taskProcess';
 import { listSchedules, updateSchedule, startSchedules } from './runtime/automation';
 import { listOutputs, previewOutput } from './runtime/outputs';
 import { autoMcp, availableTools, changeConnection, connections, runMcp, chatMcpEnabled, setChatMcpEnabled, tryChatMcp } from './runtime/mcp';
-import { loadMemory, saveMemory, memoryPrompt } from './runtime/memory';
+import { privateMemory, loadMemory, saveMemory, memoryPrompt } from './runtime/memory';
 import { setProjectReference, withProjectRoot, currentProjectRoot, currentProjectChanges } from './runtime/projectContext';
 import { getProject } from './runtime/projects';
 import { checkpointAction, checkpointNotice, emptyCheckpoint, recoveryCommand } from './runtime/projectCheckpoint';
@@ -954,13 +954,15 @@ ipcMain.handle(
       : conversationId && retryContext === undefined && commandWorkspace
         ? conversationWorkspace(conversationId) : undefined;
     const profile = getEffectiveAgentProfile(conversationId);
-    const memory = loadMemory(projectId ?? undefined);
+    const savedMemory = loadMemory(projectId ?? undefined);
     const fileToolNames = new Set(fileTools.map(tool => tool.name));
     const permissions = {
       ...defaultToolPermissions,
       enabledToolNames: Object.keys(toolPolicies).filter(name => !fileToolNames.has(name) || ['open_url', 'open_path', 'reveal_in_folder'].includes(name)),
     };
-    return trackShutdownWork(() => withConversationModel(conversation?.modelSelection, () => withProjectRoot(root, () => withToolPermissions(projectId && profile ? profile.tools : permissions, async () => {
+    return trackShutdownWork(() => withConversationModel(conversation?.modelSelection, () => {
+    const memory = privateMemory(savedMemory,[getChatProvider(),getAgentProvider(),getRagProvider()]);
+    return withProjectRoot(root, () => withToolPermissions(projectId && profile ? profile.tools : permissions, async () => {
     const webContents = event.sender;
     const requestStartedAt = Date.now();
     const routeTraceId = randomUUID();
@@ -1432,7 +1434,7 @@ ipcMain.handle(
         onToolCall: emitToolCall, onToolResult: emitToolResult, confirmTool: requestToolApproval,
       };
       const runFallbackChat = async (reason: string) => {
-        context.historyCount = fallbackRealtimeTool ? 0 : prepareHistory(history).recent.length;
+        context.historyCount = fallbackRealtimeTool ? 0 : prepareHistory(history,undefined,message).recent.length;
         context.knowledge = [];
         emitEvidence([], 'fallback');
         const fallbackModelInfo = {
@@ -1531,7 +1533,7 @@ ipcMain.handle(
       const projectKbIds = selectedKnowledgeBaseId
         ? [...new Set([selectedKnowledgeBaseId, ...memory.kbIds])]
         : memory.kbIds;
-      context.historyCount = useRag && useFileRag ? attachmentHistory(effectiveHistory).length : prepareHistory(effectiveHistory).recent.length;
+      context.historyCount = useRag && useFileRag ? attachmentHistory(effectiveHistory).length : prepareHistory(effectiveHistory,undefined,message).recent.length;
       context.knowledge = (root ? projectKbIds : useRag ? effectiveKbIds : [])
         .map(id => getKnowledgeBase(id)?.name).filter((name): name is string => Boolean(name));
       emitModelInfo(decoratedModelInfo);
@@ -1901,7 +1903,8 @@ ${context}
         chatRequests.delete(requestConversationId);
       }
     }
-    }), memoryPrompt(memory), checkpointStore)));
+    }), memoryPrompt(memory,message), checkpointStore);
+    }));
   },
 );
 
