@@ -224,6 +224,11 @@ test('local routing rejects proxies, redirects and remote models', async () => {
   assert.throws(()=>route.localModel('model:cloud'))
   assert.throws(()=>route.localFetch('http://example.org'))
   await assert.rejects(route.verifyLocal('model',signal))
+  data = {remote_model:'cloud',details:{parameter_size:'3B'}}
+  await assert.rejects(route.verifyLocal('alias',signal,false,false))
+  data = {details:{parameter_size:'3B'},capabilities:['embedding']}
+  assert.equal(await route.verifyLocal('embed',signal,false,false),'embed')
+  await assert.rejects(route.verifyLocal('embed',signal))
   data = {details:{parameter_size:'3B'},capabilities:['tools']}
   assert.equal(await route.verifyLocal('model',signal),'model')
 })

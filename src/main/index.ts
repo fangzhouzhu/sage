@@ -5,7 +5,7 @@ import { prepareHistory } from '../shared/chatContext';
 import { getKnowledgeBase } from './ragRepository';
 import { bindChatEvents, detachChatRuns } from './runtime/chatEvents';
 import { assertVisionInput, loadOnlineModelMetadata, readOllamaMetadata } from './modelMetadata';
-import { verifyLocal } from './runtime/localRoute';
+import { localEndpoint, verifyLocal } from './runtime/localRoute';
 import { delegate, type Inference } from './runtime/delegation';
 import { modelReview } from './runtime/modelReview';
 import { scheduleCommand } from './runtime/codingSchedules';
@@ -96,7 +96,7 @@ import { listSchedules, updateSchedule, startSchedules } from './runtime/automat
 import { listOutputs, previewOutput } from './runtime/outputs';
 import { autoMcp, availableTools, changeConnection, connections, runMcp, chatMcpEnabled, setChatMcpEnabled, tryChatMcp } from './runtime/mcp';
 import { privateMemory, loadMemory, saveMemory, memoryPrompt } from './runtime/memory';
-import { setProjectReference, withProjectRoot, currentProjectRoot, currentProjectChanges } from './runtime/projectContext';
+import { setContextNotes, setProjectReference, withProjectRoot, currentProjectRoot, currentProjectChanges } from './runtime/projectContext';
 import { getProject } from './runtime/projects';
 import { checkpointAction, checkpointNotice, emptyCheckpoint, recoveryCommand } from './runtime/projectCheckpoint';
 import { replayCommand, replayNotice, saveReplay } from './runtime/projectReplay';
@@ -962,7 +962,7 @@ ipcMain.handle(
       enabledToolNames: Object.keys(toolPolicies).filter(name => !fileToolNames.has(name) || ['open_url', 'open_path', 'reveal_in_folder'].includes(name)),
     };
     return trackShutdownWork(() => withConversationModel(conversation?.modelSelection, () => {
-    const memory = privateMemory(savedMemory,[getChatProvider(),getAgentProvider(),getRagProvider()]);
+    let memory = privateMemory(savedMemory,[getChatProvider(),getAgentProvider(),getRagProvider()]);
     return withProjectRoot(root, () => withToolPermissions(projectId && profile ? profile.tools : permissions, async () => {
     const webContents = event.sender;
     const requestStartedAt = Date.now();
@@ -1216,6 +1216,26 @@ ipcMain.handle(
         else emitToken('已取消独立审查。');
         emitDone();
         return;
+      }
+      const notes = memoryPrompt(memory, message);
+      if (notes || memory.kbIds.length) {
+        try {
+          const models = new Set([getChatModel(), getAgentModel(), getRagModel()]);
+          if (pinned) models.add(pinned);
+          const retrieval = getModelSettingsSnapshot().retrieval;
+          if (memory.kbIds.length && retrieval && retrieval.provider !== 'keyword') {
+            // Embeddings currently use a fixed endpoint independent of the chat URL.
+            if (retrieval.provider === 'ollama' && localEndpoint() === 'http://localhost:11434' && retrieval.model)
+              models.add(retrieval.model.trim());
+            else memory = { ...memory, kbIds: [] };
+          }
+          await Promise.all([...models].map(model => verifyLocal(model, signal, false, false)));
+          setContextNotes(notes);
+        } catch {
+          // A loopback server can still route aliases to a remote model.
+          memory = { ...memory, kbIds: [] };
+        }
+        signal.throwIfAborted();
       }
       if (pinned && retryContext !== undefined) throw new Error('本地限定会话请使用 /resume 或重新提交，不执行通用在线重试。');
       if (checkpointStore && retryContext === undefined) {
@@ -1923,7 +1943,7 @@ ${context}
         chatRequests.delete(requestConversationId);
       }
     }
-    }), memoryPrompt(memory,message), checkpointStore);
+    }), '', checkpointStore);
     }));
   },
 );

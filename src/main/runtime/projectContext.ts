@@ -20,6 +20,10 @@ export function setProjectReference(reference: string) {
   if (store?.root) store.reference = [store.reference, reference].filter(Boolean).join('\n\n');
 }
 export const projectReference = () => context.getStore()?.reference;
+export function setContextNotes(notes: string) {
+  const store = context.getStore();
+  if (store) store.notes = notes;
+}
 export const contextNotes = () => context.getStore()?.notes ?? '';
 export function withProjectRoot<T>(root: string | undefined, work: () => Promise<T>, notes = '', store?: ProjectRunStore): Promise<T> {
   return context.run({ root, notes, changes: new Map(), store }, work);

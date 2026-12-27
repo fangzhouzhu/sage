@@ -10,7 +10,7 @@ import {createTsLoader} from './lib/load-typescript.mjs'
 const root=fs.mkdtempSync(path.join(os.tmpdir(),'sage-interaction-'))
 test.after(()=>fs.rmSync(root,{recursive:true,force:true,maxRetries:5}))
 const load=createTsLoader({electron:{app:{getAppPath:()=>process.cwd()}},
-  './projectContext':{currentProjectRoot:()=>root},'./workspaces':{projectExecution:()=>'host',assertWorkspaceAccess:x=>x},
+  './projectContext':{currentProjectRoot:()=>root,currentProjectStore:()=>undefined},'./dataLocation':{dataRoot:()=>root},'./workspaces':{projectExecution:()=>'host',assertWorkspaceAccess:x=>x},
   './toolPermissions':{getToolPermissions:()=>({allowNetwork:true,allowWrite:true}),isProjectOperationAllowed:()=>true}})
 const {operate}=load('src/main/runtime/operate.ts')
 const run=(spec,approve=async()=>true,signal=new AbortController().signal)=>operate(JSON.stringify(spec),root,approve,signal,()=>{})
@@ -38,6 +38,14 @@ test('fresh browser interacts with an isolated local form and captures evidence'
   assert.match(await run({kind:'web',url,steps},async()=>{approvals++;return true}),/验证通过/)
   assert.equal(approvals,3)
   assert.ok(fs.statSync(path.join(root,'3.png')).size>100)
+  const file=path.join(root,'steps.json')
+  fs.writeFileSync(file,JSON.stringify({kind:'web',url,steps}))
+  const {projectAction}=load('src/main/runtime/projectActions.ts')
+  await assert.rejects(projectAction('/operate '+file,async()=>false),/拒绝/)
+  await assert.rejects(projectAction('/operate '+file,async()=>true,undefined,true),/本地限定/)
+  const outcome=await projectAction('/operate '+file,async()=>true)
+  assert.match(outcome,/验证通过/)
+  assert.ok(fs.existsSync(path.join(root,'browser-checks',outcome.split('运行 ID ')[1],'checks.json')))
   const stop=new AbortController()
   let arm=0
   await assert.rejects(run({kind:'web',url,steps},async()=>{if(++arm===2)stop.abort();return true},stop.signal))
