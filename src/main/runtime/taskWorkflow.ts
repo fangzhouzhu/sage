@@ -19,14 +19,14 @@ export interface WorkflowHost {
   signal?: AbortSignal;
   model(messages: CompatibleMessage[], tools: boolean, maxTokens: number, signal: AbortSignal, activity: () => void): Promise<WorkflowModelResult>;
   execute(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string | { result: string; status?: 'cancelled' | 'completed' }>;
-  validateTool(name: string, args: Record<string, unknown>): string | null;
+  validateTool(name: string, args: Record<string, unknown>): string | null | Promise<string | null>;
   recordTool(name: string, args: Record<string, unknown>, result: string): void;
-  acceptPlan(raw: string): string;
+  acceptPlan(raw: string): string | Promise<string>;
   limits(): { calls: number; searches: number; rounds: number; qualityRetries: number };
-  check(answer: string): string[];
-  collect?(state: WorkflowState): CompatibleToolCall[];
-  canDeliver?(answer: string): string[];
-  limitedResult?(issues: string[]): string;
+  check(answer: string): string[] | Promise<string[]>;
+  collect?(state: WorkflowState): CompatibleToolCall[] | Promise<CompatibleToolCall[]>;
+  canDeliver?(answer: string): string[] | Promise<string[]>;
+  limitedResult?(issues: string[]): string | Promise<string>;
   deliver(answer: string): Promise<void>;
   save(state: WorkflowState): Promise<void>;
   event(kind: 'plan' | 'thinking' | 'tool_call' | 'tool_result' | 'output', title: string, detail: string): void;
@@ -52,7 +52,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
       host.model(messages, tools, budget, signal, activity));
     let reply = await request(maxTokens);
     if (tools && reply.toolCalls.length && ['length','max_tokens'].includes(reply.finishReason ?? '')) {
-      host.event('thinking','重新请求工具参数','上一批输出被截断，未执行任何不完整指令。');
+      await host.event('thinking','重新请求工具参数','上一批输出被截断，未执行任何不完整指令。');
       reply = await request(16384);
     }
     return reply.finishReason === 'max_tokens' ? { ...reply, finishReason:'length' } : reply;
@@ -72,16 +72,16 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await model([{ role: 'system', content: host.system() }, { role: 'user', content: host.planPrompt }], false, attempt ? 8192 : 4096);
       if (response.content.trim() && response.finishReason !== 'length') { rawPlan = response.content; break; }
-      host.event('thinking', '重新组织执行计划', `规划响应为空或被截断（${response.finishReason || 'unknown'}），正在进行有限重试。`);
+      await host.event('thinking', '重新组织执行计划', `规划响应为空或被截断（${response.finishReason || 'unknown'}），正在进行有限重试。`);
       await host.save(state);
     }
     if (!rawPlan) throw new WorkflowBlockedError('规划阶段未返回完整正文，状态已保存，可继续重试。', 'EMPTY_PLAN');
-    state.plan = host.acceptPlan(rawPlan);
+    state.plan = await host.acceptPlan(rawPlan);
     const instruction = host.needsEvidence?.() === false
       ? '按计划完成原任务，直接交付用户要求的答案或产物，不强制搜索或引用。'
       : '按计划执行。完成采集后输出带来源的结果，不在采集阶段生成 PDF/PPT。';
     state.messages = [{ role: 'system', content: host.system() }, { role: 'user', content: `${host.originalPrompt ?? host.planPrompt}\n\n执行计划：\n${state.plan}\n${instruction}` }];
-    host.event('plan', '执行计划', state.plan);
+    await host.event('plan', '执行计划', state.plan);
     await enter('working');
   }
   const rounds = runtime.rounds(limitsForRun);
@@ -99,7 +99,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
         throw new WorkflowBlockedError('工具响应被截断，未执行这一批。', 'INVALID_TOOL_RESPONSE');
       }
       // Persist the response before executing any external effect.
-      const toolCalls = response.toolCalls.length ? response.toolCalls : host.collect?.(state) ?? [];
+      const toolCalls = response.toolCalls.length ? response.toolCalls : await host.collect?.(state) ?? [];
       if (!toolCalls.length) {
         state.draft = taskBody(response.content);
         await enter(response.finishReason === 'length' || !state.draft ? 'synthesizing' : 'checking');
@@ -120,7 +120,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
         const value = await host.execute(name, input, signal);
         return typeof value === 'string' ? { result: value } : value;
       }, {
-        authorize: input => {
+        authorize: async input => {
           args = input;
           if (name === 'web_search' && state.searches >= limits.searches) return '搜索预算已用尽，请使用已收集的资料。';
           if (['generate_pdf', 'generate_pptx'].includes(name)) return '文件将在结论与证据核对后由交付阶段生成；请先完成研究和正文。';
@@ -131,7 +131,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
         before: async input => {
           if (name === 'web_search') state.searches++;
           state.pending = { id: call.id, name, mutating: isMutation(name) };
-          host.event('tool_call', name, JSON.stringify(input, null, 2));
+          await host.event('tool_call', name, JSON.stringify(input, null, 2));
           await host.save(state);
         },
         classify: value => value.status ?? 'completed',
@@ -145,8 +145,8 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
         }
         delete state.pending;
       }
-      host.recordTool(call.function.name, args, result);
-      host.event('tool_result', `${call.function.name} 返回结果`, result.slice(0, 8000));
+      await host.recordTool(call.function.name, args, result);
+      await host.event('tool_result', `${call.function.name} 返回结果`, result.slice(0, 8000));
       state.messages.push({ role: 'tool', tool_call_id: call.id, content: result.slice(0, 10000) });
       await host.save(state);
       if (outcome.status === 'cancelled') throw new WorkflowBlockedError('工具调用已取消。', 'TOOL_CANCELLED');
@@ -154,7 +154,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
   }
   } finally { rounds.return(); }
   if (state.phase === 'synthesizing') {
-    host.event('thinking', '整理已有资料', '进入独立汇总阶段，停止追加工具调用；保留已有来源和未解决问题。');
+    await host.event('thinking', '整理已有资料', '进入独立汇总阶段，停止追加工具调用；保留已有来源和未解决问题。');
     for (let attempt = 0; attempt < 2; attempt++) {
       await host.ready();
       const response = await model([...state.messages, { role: 'user', content: host.needsEvidence?.() === false ? '直接输出原任务的最终答案，不调用工具，不要只给思考或计划。' : '现在输出最终正文，不调用工具。基于已获得的原文资料，逐项说明结论、来源链接、适用日期及未核实事项。资料不足时如实列出缺口，不编造。不要只给思考或计划。' }], false, attempt ? 16384 : 8192);
@@ -166,18 +166,18 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
     if (state.phase === 'synthesizing') throw new WorkflowBlockedError(`模型未能形成完整正文，已保留资料。${partial(state)}`, 'EMPTY_OR_TRUNCATED_RESULT');
   }
   if (state.phase === 'checking') {
-    const issues = host.check(state.draft);
+    const issues = await host.check(state.draft);
     if (issues.length) {
       if (state.repairs < host.limits().qualityRetries) {
         state.repairs++;
-        host.event('thinking', '补充缺失证据', issues.join('；'));
+        await host.event('thinking', '补充缺失证据', issues.join('；'));
         state.messages.push({ role: 'user', content: `证据核对尚未通过：${issues.join('；')}。请自行抓取缺失引用，失败时搜索替代原文，删除无法验证的断言和引用。不要要求用户补充信息，避免反复检索同一来源。` });
         await enter('working');
         return runWorkflow(state, host);
       }
       // Never promote the unchecked draft to a verified report. Deliver a conservative gap report.
-      state.draft = host.limitedResult?.(issues) || `## 任务结果与限制\n\n自动核对已达到重试上限，本次未形成可核实的完整结论。\n\n${issues.map(issue => `- ${issue}`).join('\n')}\n\n未核实的草稿不作为结论，无需补充输入。`;
-      host.event('thinking', host.canDeliver?.(state.draft).length ? '资料核对未通过' : '按已核实范围交付', issues.join('；'));
+      state.draft = await host.limitedResult?.(issues) || `## 任务结果与限制\n\n自动核对已达到重试上限，本次未形成可核实的完整结论。\n\n${issues.map(issue => `- ${issue}`).join('\n')}\n\n未核实的草稿不作为结论，无需补充输入。`;
+      await host.event('thinking', (await host.canDeliver?.(state.draft))?.length ? '资料核对未通过' : '按已核实范围交付', issues.join('；'));
     }
     await enter('delivering');
   }
@@ -185,9 +185,9 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
   // The host skips formats already on record and verifies the output afterward.
   if (state.phase === 'delivering' || state.phase === 'verifying') {
     await host.ready();
-    const issues = host.canDeliver?.(state.draft) ?? [];
+    const issues = await host.canDeliver?.(state.draft) ?? [];
     if (issues.length) {
-      state.draft = host.limitedResult?.(issues) || issues.join('\n');
+      state.draft = await host.limitedResult?.(issues) || issues.join('\n');
       await host.save(state);
       throw new WorkflowBlockedError(`资料不足，无法交付请求的文件。${issues.join('；')}`);
     }

@@ -12,6 +12,7 @@ function transaction<T>(legacy: string, work: (db: Database.Database) => T): T {
     db.exec('PRAGMA synchronous=FULL; BEGIN IMMEDIATE');
     db.exec(`
       CREATE TABLE IF NOT EXISTS task_schema(version INTEGER PRIMARY KEY CHECK(version=1));
+      CREATE TABLE IF NOT EXISTS task_events(run TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY(run,seq));
       CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS task_runs(
         run TEXT PRIMARY KEY, task TEXT NOT NULL, phase TEXT NOT NULL, pending TEXT, receipts TEXT NOT NULL
@@ -28,15 +29,20 @@ function replace(db: Database.Database, tasks: Task[]) {
   db.exec('DELETE FROM tasks');
   const insert = db.prepare('INSERT INTO tasks(id,snapshot) VALUES (?,?)');
   const run = db.prepare('INSERT OR REPLACE INTO task_runs(run,task,phase,pending,receipts) VALUES (?,?,?,?,?)');
+  const event = db.prepare('INSERT OR IGNORE INTO task_events(run,seq,event) VALUES (?,?,?)');
   for (const task of tasks) {
     if (typeof task?.id !== 'string' || !task.id) throw new Error('任务 ID 无效。');
     insert.run(task.id, JSON.stringify(task));
     const state = task._workflow;
+    if (state?.events && state.eventSequence) {
+      let seq = state.eventSequence - state.events.length;
+      for (const item of state.events) event.run(state.runId,++seq,JSON.stringify(item));
+    }
     if (state?.version === 2 && state.runId)
       run.run(state.runId, task.id, state.phase, state.pending ? JSON.stringify(state.pending) : null,
         JSON.stringify({ steps: state.steps, results: state.receipts }));
   }
-  db.exec('DELETE FROM task_runs WHERE task NOT IN (SELECT id FROM tasks)');
+  db.exec('DELETE FROM task_runs WHERE task NOT IN (SELECT id FROM tasks); DELETE FROM task_events WHERE run NOT IN (SELECT run FROM task_runs)');
 }
 
 export function loadTaskStore(legacy: string): Task[] {

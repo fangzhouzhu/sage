@@ -187,7 +187,8 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
       <label className={styles.field}>任务要求
         <FormTextarea required maxLength={12000} aria-label="任务要求" placeholder="说明任务目标、允许访问的资料和交付要求" value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} />
       </label>
-      <p className={panelStyles.muted}>按本机时间调度。请保持客户端运行，迟到超过 90 秒或上次任务尚未结束时跳过本次。</p>
+      <FormSelect ariaLabel="错过执行策略" value={draft.missedPolicy ?? 'skip'} options={[{value:'skip',label:'迟到超过 90 秒跳过'},{value:'once',label:'恢复运行时补跑一次'}]} onChange={value => setDraft({...draft,missedPolicy:value as Plan['missedPolicy']})} />
+      <p className={panelStyles.muted}>按本机时间调度。请保持客户端运行，上次任务尚未结束时跳过本次。</p>
       <p className={panelStyles.muted}>{draft.modelSelection ? '固定使用所选模型。' : '每次执行时使用全局模型。'}使用任务权限，可能联网、修改文件或产生模型费用。计划保存在本机，请勿填写密钥。</p>
       <div className={panelStyles.row}>
         <PrimaryButton type="submit" icon={draft.id ? 'check' : 'clock'} disabled={busy || !draft.name.trim() || !draft.prompt.trim()}>{draft.id ? '保存修改' : '创建并启用'}</PrimaryButton>
@@ -216,7 +217,7 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
           <div><dt><AppIcon name="clock" size={16}/>执行频率</dt><dd>{describe(item)}</dd></div>
           <div><dt><AppIcon name="tasks" size={16}/>下次执行</dt><dd>{item.enabled ? <RunTime value={item.next}/> : '暂停调度'}</dd></div>
         </dl>
-        <p className={panelStyles.muted}>按本机时间调度，需保持客户端运行。超过 90 秒或上次任务未结束时跳过。</p>
+        <p className={panelStyles.muted}>按本机时间调度，需保持客户端运行。默认迟到超过 90 秒跳过，可改为补跑一次。</p>
         {item.lastSlot !== undefined && item.checkedAt !== undefined &&
           <p className={panelStyles.muted}>上次计划于 {new Date(item.lastSlot).toLocaleString('zh-CN')}，调度延迟 {((item.checkedAt - item.lastSlot) / 1000).toFixed(1)} 秒</p>}
         {item.issue && <div className={styles.issue} role="status">{item.issue}
@@ -250,7 +251,7 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
         </table>}
         {limit < runs.length && <button className={styles.link} onClick={() => setLimit(limit + 5)}>查看更多</button>}
       </div>
-      <p className={styles.note}>请保持 Sage 运行，可最小化至托盘。上次任务未结束或离线超过 90 秒时会跳过本次执行。</p>
+      <p className={styles.note}>请保持 Sage 运行，可最小化至托盘。上次任务未结束时跳过。迟到超过 90 秒默认跳过，可按计划补跑一次。</p>
     </>}
   </main>
 }

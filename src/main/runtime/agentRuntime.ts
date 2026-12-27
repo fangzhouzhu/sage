@@ -68,7 +68,7 @@ type DispatchOptions<T> = {
   // Cooperative child processes must finish cancellation and publish their change scan first.
   awaitCancellation?: boolean;
   cached?: () => string | undefined;
-  authorize?: (args: Args) => string | null;
+  authorize?: (args: Args) => string | null | Promise<string | null>;
   before?: (args: Args, stepId: string, effect?: string) => Promise<void>;
   classify?: (value: T) => Status;
 };
@@ -171,7 +171,8 @@ export class AgentRuntime {
       ({ ...finish(status, effect), executed: false, message });
     const args = parseArguments(call.function.arguments);
     if (!args) return skip('invalid', '工具参数无效：arguments 必须为 JSON 对象。');
-    const denied = options.authorize?.(args);
+    const denied = options.authorize ? await options.authorize(args) : null;
+    this.signal?.throwIfAborted();
     if (denied) return skip('denied', denied);
     const cached = options.cached?.();
     if (cached !== undefined) return skip('cached', cached);

@@ -90,6 +90,7 @@ import { fileTools } from './tools/fileTools';
 import { toolPolicies } from './tools/policy';
 import { assertModelAvailable, modelThinkingLevel } from '../shared/modelAvailability';
 import { assertMainFrame } from './ipc/registerWorkspaceIpc';
+import { startTaskProcess, taskProcess } from './runtime/taskProcess';
 import { listSchedules, updateSchedule, startSchedules } from './runtime/automation';
 import { listOutputs, previewOutput } from './runtime/outputs';
 import { autoMcp, availableTools, changeConnection, connections, runMcp, chatMcpEnabled, setChatMcpEnabled, tryChatMcp } from './runtime/mcp';
@@ -2676,10 +2677,11 @@ process.on("unhandledRejection", (reason) => {
   });
 });
 
-app.on('will-quit', closeConversationStore);
+app.on('will-quit', () => { taskProcess()?.close(); closeConversationStore(); });
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
   try {
+    await startTaskProcess(join(__dirname, 'taskWorker.js'),app.getPath('userData')).probe();
     renameProfileFiles();
     const original = getDataDir();
     await applyPendingMove(root => new Promise<void>((resolve, reject) => {

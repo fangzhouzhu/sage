@@ -130,3 +130,14 @@ test('wake at the nearest enabled deadline and record exact late/skip boundary',
   assert.match(api.listSchedules()[0].issue,/90 秒/)
   assert.equal(api.tasks.length,1)
 })
+
+test('catch up at most once across missed slots and reject unknown policies',()=>{
+  const api=fixture()
+  api.updateSchedule({action:'save',plan:{...plan,missedPolicy:'once'}},start)
+  const now=due+4*86400000+90001
+  api.dispatchDue(now)
+  api.dispatchDue(now)
+  assert.equal(api.tasks.length,1)
+  assert.ok(api.listSchedules()[0].next>now)
+  assert.throws(()=>api.validatePlan({...plan,missedPolicy:'all'}))
+})

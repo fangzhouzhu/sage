@@ -8,7 +8,7 @@ import type { ApprovalScope } from '../shared/approvalMode';
 import { withApprovalScope } from './runtime/approvalMode';
 import { createTaskScheduler } from './runtime/taskScheduler';
 import { AgentRuntime } from './runtime/agentRuntime';
-import { runWorkflow, newWorkflow, WorkflowBlockedError, type WorkflowState } from './runtime/taskWorkflow';
+import { newWorkflow, WorkflowBlockedError, type WorkflowState } from './runtime/taskWorkflow';
 import type { TaskAttempt, TaskWorkflowView } from '../shared/taskWorkflow';
 /**
  * taskRunner.ts — 独立的后台任务执行引擎
@@ -28,8 +28,9 @@ import { executeTool, type ToolExecutionOptions } from "./runtime/ToolExecutor";
 
 import { requestApproval } from "./runtime/toolApprovals";
 import { turnContext } from './runtime/modelContext';
-import { commitTasks, loadTaskStore } from './database/tasks';
-import { atomicWriteJson } from "./runtime/persistence";
+import { persistTasks, executeWorkflow } from './runtime/taskProcess';
+import { loadTaskStore } from './database/tasks';
+
 import { writeAppLog } from "./runtime/logger";
 import { getDefaultArtifactDir } from "./tools/policy";
 import {
@@ -134,8 +135,7 @@ function saveTasks(): void {
       while (taskWriteRequested) {
         taskWriteRequested = false;
         const data = [...tasks.values()].map(({ persistenceError, ...task }) => task);
-        commitTasks(getTasksFile(), data);
-        await atomicWriteJson(getTasksFile(), JSON.stringify(data, null, 2));
+        await persistTasks(getTasksFile(), data);
         for (const task of tasks.values()) {
           if (task.persistenceError) { delete task.persistenceError; pushUpdate(task); }
         }
@@ -814,7 +814,7 @@ async function runTaskWithOpenAI(task: Task, model: string, provider: import("./
     addStep(task,{type:'output',label:'演示文稿',content:task.result});
   };
   if (presentation && !task.strategy?.evidenceRequired && !state.pending) return deliverDeck();
-  const result = await runWorkflow(state, {
+  const result = await executeWorkflow(state, {
     signal: taskSignal(task),
     system: () => [buildTaskSystemPrompt(task.prompt, task.strategy), answerPrompt(task.prompt, model)].filter(Boolean).join('\n'),
     planPrompt: buildTaskPlanPrompt(task.prompt),

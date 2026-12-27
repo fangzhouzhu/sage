@@ -1,4 +1,5 @@
 import { taskModelReference } from '../../shared/conversationModel'
+import { taskProcess } from './taskProcess'
 import { dispatchCoding } from './codingSchedules'
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
@@ -30,7 +31,8 @@ export function validatePlan(plan: Plan): Plan {
       !['hourly','daily','weekly'].includes(plan.frequency) ||
       typeof plan.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(plan.time) ||
       !Number.isInteger(plan.weekday) || plan.weekday < 0 || plan.weekday > 6) throw new Error('请检查计划名称、内容和时间。')
-  return { modelSelection: taskModelReference(plan.modelSelection), name: plan.name.trim(), prompt: plan.prompt.trim(), frequency: plan.frequency, time: plan.time, weekday: plan.weekday }
+  if (plan.missedPolicy !== undefined && !['skip','once'].includes(plan.missedPolicy)) throw new Error('错过执行策略无效。')
+  return { ...(plan.missedPolicy ? { missedPolicy:plan.missedPolicy } : {}), modelSelection: taskModelReference(plan.modelSelection), name: plan.name.trim(), prompt: plan.prompt.trim(), frequency: plan.frequency, time: plan.time, weekday: plan.weekday }
 }
 
 function start(item: Schedule) {
@@ -67,7 +69,7 @@ export function dispatchDue(now = Date.now()) {
   const items = listSchedules()
   for (const item of items) {
     if (!item.enabled || !Number.isFinite(item.next) || item.next > now) continue
-    const missed = now - item.next > 90000
+    const missed = now - item.next > 90000 && item.missedPolicy !== 'once'
     item.lastSlot = item.next
     item.checkedAt = now
     item.next = nextOccurrence(validatePlan(item), now)
@@ -92,6 +94,8 @@ export function startSchedules(onChange?: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const arm = (items: Schedule[]) => {
     clearTimeout(timer)
+    const worker = taskProcess()
+    if (worker) { const now = Date.now(); worker.arm(now + scheduleDelay(items,now),tick); return }
     timer = setTimeout(tick, scheduleDelay(items, Date.now()))
     timer.unref()
   }
