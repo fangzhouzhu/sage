@@ -1,9 +1,11 @@
 import type { ConversationModel } from './conversationModel'
 
 export type Frequency = 'hourly' | 'daily' | 'weekly'
-export type Plan = { missedPolicy?: 'skip' | 'once'; modelSelection?: ConversationModel; name: string; prompt: string; frequency: Frequency; time: string; weekday: number }
+export type Watch = { status:'completed'|'failed'|'blocked'; limit:number; notify:'panel'|'desktop' }
+export type Plan = { watch?:Watch; missedPolicy?: 'skip' | 'once'; modelSelection?: ConversationModel; name: string; prompt: string; frequency: Frequency; time: string; weekday: number }
 export type Schedule = Plan & {
   id: string; enabled: boolean; next: number; lastTask?: string; issue?: string
+  cursor?:number; hits?:number; recent?:string[]; matched?:string; matchedAt?:number
   lastSlot?: number; checkedAt?: number
 }
 export type ScheduleChange =

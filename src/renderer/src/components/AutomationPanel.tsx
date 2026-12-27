@@ -128,7 +128,7 @@ export function useSchedules(defaultModel?: Plan['modelSelection']) {
         choose(request.id ?? rows[0]?.id)
         closeEditor()
       }
-      if (request.action === 'run') setNotice('已提交本次运行。')
+      if (request.action === 'run') setNotice(rows.find(r=>r.id===request.id)?.watch?'已检查本机任务。':'已提交本次运行。')
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   return { items, id, draft, setDraft, error, loading, listError, busy, notice,
@@ -179,6 +179,13 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
         {draft.frequency === 'hourly' ? <label className={styles.timeLabel}>第 <FormNumberInput aria-label="每小时执行分钟" min={0} max={59} required value={Number(draft.time.slice(3))} onChange={e => setDraft({ ...draft, time: draft.time.slice(0,3) + e.target.value.padStart(2,'0') })} /> 分</label>
           : <FormTimeInput required value={draft.time} aria-label="执行时间" onChange={e => setDraft({ ...draft, time: e.target.value })} />}
       </div>
+      <FormSelect ariaLabel="计划类型" value={draft.watch?.status??'task'} options={[{value:'task',label:'执行任务'},{value:'completed',label:'监控本机已完成任务'},{value:'blocked',label:'监控本机受阻任务'},{value:'failed',label:'监控本机失败任务'}]}
+        onChange={status=>setDraft({...draft,prompt:'',watch:status==='task'?undefined:{status:status as 'completed'|'blocked'|'failed',limit:10,notify:'panel'}})}/>
+      {draft.watch?<div className={styles.field}>
+        <label>标题包含<FormInput required aria-label="标题包含" maxLength={80} value={draft.prompt} onChange={e=>setDraft({...draft,prompt:e.target.value})}/></label>
+        <label>匹配多少次后暂停<FormNumberInput required aria-label="匹配多少次后暂停" min={1} max={1000} value={draft.watch.limit} onChange={e=>setDraft({...draft,watch:{...draft.watch!,limit:Number(e.target.value)}})}/></label>
+        <FormSelect ariaLabel="监控通知" value={draft.watch.notify} options={[{value:'panel',label:'仅在计划内显示'},{value:'desktop',label:'同时发送本机通知'}]} onChange={v=>setDraft({...draft,watch:{...draft.watch!,notify:v as 'panel'|'desktop'}})}/>
+      </div>:<>
       <div className={styles.field}>
         <label htmlFor="plan-model">执行模型</label>
         <ModelSelect {...source} task id="plan-model" disabled={busy} selection={draft.modelSelection}
@@ -187,9 +194,10 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
       <label className={styles.field}>任务要求
         <FormTextarea required maxLength={12000} aria-label="任务要求" placeholder="说明任务目标、允许访问的资料和交付要求" value={draft.prompt} onChange={e => setDraft({ ...draft, prompt: e.target.value })} />
       </label>
+      </>}
       <FormSelect ariaLabel="错过执行策略" value={draft.missedPolicy ?? 'skip'} options={[{value:'skip',label:'迟到超过 90 秒跳过'},{value:'once',label:'恢复运行时补跑一次'}]} onChange={value => setDraft({...draft,missedPolicy:value as Plan['missedPolicy']})} />
       <p className={panelStyles.muted}>按本机时间调度。请保持客户端运行，上次任务尚未结束时跳过本次。</p>
-      <p className={panelStyles.muted}>{draft.modelSelection ? '固定使用所选模型。' : '每次执行时使用全局模型。'}使用任务权限，可能联网、修改文件或产生模型费用。计划保存在本机，请勿填写密钥。</p>
+      {draft.watch?<p className={panelStyles.muted}>仅检查启用后的本机任务，不调用模型。重复结果不提醒。</p>:<p className={panelStyles.muted}>{draft.modelSelection ? '固定使用所选模型。' : '每次执行时使用全局模型。'}使用任务权限，可能联网、修改文件或产生模型费用。计划保存在本机，请勿填写密钥。</p>}
       <div className={panelStyles.row}>
         <PrimaryButton type="submit" icon={draft.id ? 'check' : 'clock'} disabled={busy || !draft.name.trim() || !draft.prompt.trim()}>{draft.id ? '保存修改' : '创建并启用'}</PrimaryButton>
         <FormButton variant="cancel" disabled={busy} onClick={closeEditor}>取消</FormButton>
@@ -203,15 +211,17 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
       <div className={styles.head}>
         <h1 title={item.name}>{item.name}</h1>
         <div className={styles.actions} role="group" aria-label="计划操作">
-          <TaskAction icon={active ? 'activity' : 'play'} label={active ? '查看本次运行' : '立即执行'}
-            disabled={busy} onClick={() => active ? openTask(active) : apply({ action: 'run', id: item.id })} />
+          <TaskAction icon={active ? 'activity' : 'play'} label={item.watch?'立即检查':active ? '查看本次运行' : '立即执行'}
+            disabled={busy||!!item.watch&&!item.enabled} onClick={() => active&&!item.watch ? openTask(active) : apply({ action: 'run', id: item.id })} />
           <TaskAction icon="edit" id="schedule-edit" label="编辑" disabled={busy} onClick={() => openEditor(item)} />
           <ActionMenu icon="more" label="更多计划操作" disabled={busy || schedules.toggling.includes(item.id)} items={planMenu(item, apply)} />
         </div>
       </div>
       <div className={styles.meta}><strong className={item.enabled ? styles.success : ''}>{item.enabled && <AppIcon name="check" size={15}/>}{item.enabled ? '已启用' : '已暂停'}</strong> · 按本机时间执行</div>
       <div className={styles.content}>
-        <p className={panelStyles.modelName}>执行模型 · {modelLabel(source.modelConfig, item.modelSelection)}</p>
+        {item.watch?<div className={panelStyles.modelName}>监控 · {{completed:'已完成',failed:'失败',blocked:'受阻'}[item.watch.status]} · 已匹配 {item.hits??0}/{item.watch.limit}
+          {item.matched&&tasks.find(t=>t.id===item.matched)&&<FormButton onClick={()=>openTask(tasks.find(t=>t.id===item.matched)!)}>查看最近匹配</FormButton>}
+        </div>:<p className={panelStyles.modelName}>执行模型 · {modelLabel(source.modelConfig, item.modelSelection)}</p>}
         <p className={styles.prompt}>{item.prompt}</p>
         <dl className={styles.timingGrid}>
           <div><dt><AppIcon name="clock" size={16}/>执行频率</dt><dd>{describe(item)}</dd></div>

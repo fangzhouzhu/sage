@@ -20,6 +20,7 @@ function fixture() {
     },
     '../storage': { isRestorePending: () => false },
     '../taskRunner': {
+      listTasks:()=>tasks,
       hasScheduleInProgress: id => tasks.some(t => t.scheduleId === id && !['completed','failed','cancelled'].includes(t.status)),
       createAndRunTask: (prompt, _, scheduleId, scope, modelSelection) => {
         const id = String(tasks.length + 1)
@@ -140,4 +141,21 @@ test('catch up at most once across missed slots and reject unknown policies',()=
   assert.equal(api.tasks.length,1)
   assert.ok(api.listSchedules()[0].next>now)
   assert.throws(()=>api.validatePlan({...plan,missedPolicy:'all'}))
+})
+
+test('local conditions deduplicate across scans, pause on limit and never create an agent task',()=>{
+  const api=fixture()
+  const watch={status:'completed',limit:2,notify:'panel'}
+  const [row]=api.updateSchedule({action:'save',plan:{...plan,watch,prompt:'日报'}},start)
+  const task={title:'日报',id:'a',status:'completed',result:'v1',updatedAt:start+1}
+  api.tasks.push(task)
+  api.dispatchDue(due)
+  const scan=now=>api.updateSchedule({action:'run',id:row.id},now)[0]
+  task.updatedAt=due+1
+  assert.equal(scan(due+2).hits,1)
+  task.result='v2';task.updatedAt=due+3
+  assert.equal(scan(due+4).enabled,false)
+  assert.equal(scan(due+5).hits,2)
+  assert.equal(api.tasks.length,1)
+  assert.throws(()=>api.validatePlan({...plan,watch:{...watch,limit:0}}))
 })
