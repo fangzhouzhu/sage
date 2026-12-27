@@ -425,6 +425,14 @@ try {
   assert.ok(await js('document.querySelector("#plan-model").innerText.includes("跟随全局模型")'));
   await click('保存修改');
   assert.equal(await js('window.plans[0].modelSelection'),undefined);
+  await js('document.querySelector("#schedule-edit").click()');await settle();
+  await js('document.querySelector("[aria-label=计划类型]").click()');await settle();
+  await js('Array.from(document.querySelectorAll("[role=option]")).find(b=>b.innerText.includes("监控本机已完成任务")).click()');await settle();
+  await js('document.querySelector("[aria-label=标题包含]").focus()');
+  await win.webContents.debugger.sendCommand('Input.insertText',{text:'日报'});await settle();
+  await click('保存修改');await settle();
+  assert.equal(await js('window.plans[0].watch.status'),'completed');
+  assert.ok(await js('document.body.innerText.includes("已匹配")'));
   win.webContents.debugger.detach();
   assert.deepEqual(errors,[]);console.log('Task workspace UI checks passed: results, file opening, filters, live completion, recovery action, draft, sources, creation, narrow layout.');console.log(${JSON.stringify(output)});app.exit(0);}catch(e){console.error(e);app.exit(1)}});`);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;

@@ -482,6 +482,7 @@ const api = {
     },
     list: (): Promise<import('../shared/automation').Schedule[]> => ipcRenderer.invoke('automation:list'),
     change: (change: import('../shared/automation').ScheduleChange): Promise<import('../shared/automation').Schedule[]> => ipcRenderer.invoke('automation:change', change),
+    revision: (item:import('../shared/automation').Output,change:import('../shared/automation').OutputRevision):Promise<import('../shared/automation').OutputPreview>=>ipcRenderer.invoke('automation:revision',item,change),
     preview: (item: import('../shared/automation').Output): Promise<import('../shared/automation').OutputPreview> => ipcRenderer.invoke('automation:preview', item),
     outputs: (): Promise<import('../shared/automation').Output[]> => ipcRenderer.invoke('automation:outputs'),
   },

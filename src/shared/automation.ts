@@ -26,7 +26,10 @@ export function nextOccurrence(plan: Pick<Plan, "time" | "frequency" | "weekday"
   return +date
 }
 
-export type OutputPreview = { format: 'text' | 'image' | 'diff'; content: string }
+export type OutputRevision={version?:string;action:'read'|'save'|'export';base?:string;field?:number;text?:string}
+export type OutputPreview = { format: 'text' | 'image' | 'diff'; content: string
+  document?:{version:string;versions:string[];hash:string;fields:string[];difference:string;label:string;notice?:string;thumbnail?:string}
+}
 export type Output = {
   kind: 'task' | 'project' | 'image' | 'file'
   title: string; source: string; updated: number; path?: string; taskId?: string

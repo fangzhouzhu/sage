@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs'
-import pdfParse from 'pdf-parse'
+import { delivery } from './delivery'
+import type {OutputRevision} from '../../shared/automation'
 import { assertWorkspaceAccess } from './workspaces'
 import { basename, extname } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
@@ -10,7 +11,7 @@ import { getCodeChanges, readCodeDiff } from './codeChanges'
 import { artifactPathFromToolResult } from './artifactValidation'
 
 // Resolve the source again on demand. Never accept an arbitrary preview path from IPC.
-export async function previewOutput(item: Output): Promise<OutputPreview> {
+export async function previewOutput(item: Output, revision?:OutputRevision): Promise<OutputPreview> {
   const task = item.taskId ? getTask(item.taskId) : undefined
   const message = item.conversationId && /^[a-zA-Z0-9_-]+$/.test(item.conversationId)
     && listConversations().some(c => c.id === item.conversationId)
@@ -33,9 +34,9 @@ export async function previewOutput(item: Output): Promise<OutputPreview> {
   const extension = extname(target).toLowerCase()
   const stat = await fs.stat(target)
   if (!stat.isFile() || stat.size > 10 * 1024 * 1024) throw new Error('预览仅支持不超过 10 MiB 的文件。')
-  if (extension === '.pdf') {
-    const result = await pdfParse(new Uint8Array(await fs.readFile(target)))
-    return { format: 'text', content: result.text.trim().slice(0, 100000) || '没有提取到 PDF 正文。' }
+  if (/^\.(md|txt|html?|pdf|docx|xlsx|pptx)$/.test(extension)){
+    const source=task?.outputFiles?.includes(path)?'task:'+task.id:'chat:'+item.conversationId+':'+item.messageId
+    return delivery(path,source,revision)
   }
   if (!/^[.](?:txt|md|csv|json|xml|html?|css|js|ts|py|log)$/i.test(extension)) throw new Error('此格式请打开目录查看。')
   return { format: 'text', content: (await fs.readFile(target, 'utf8')).slice(0, 100000) }

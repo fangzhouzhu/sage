@@ -11,6 +11,7 @@
     "electron-winstaller": true
   },
   "scripts": {
+    "test:delivery": "node --test scripts/test-delivery.mjs",
     "test:operate": "node --test scripts/test-operate.mjs",
     "test:entry": "node scripts/test-entry.mjs",
     "test:native": "node scripts/probe-worker.mjs",

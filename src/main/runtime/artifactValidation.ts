@@ -36,7 +36,7 @@ export function artifactPathFromToolResult(name: string, result: string): string
 const MAX_FILE_BYTES = 50 * 1024 * 1024;
 const MAX_XML_BYTES = 4 * 1024 * 1024;
 
-async function readZipXml(zip: JSZip, name: string, budget: { bytes: number }, signal?: AbortSignal): Promise<Document> {
+export async function readZipXml(zip: JSZip, name: string, budget: { bytes: number }, signal?: AbortSignal): Promise<Document> {
   const entry = zip.file(name);
   if (!entry) throw new Error(`缺少 ${name}`);
   const chunks: Buffer[] = [];

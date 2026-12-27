@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Output, OutputPreview } from '../../../shared/automation'
-import { FormInput, PrimaryButton } from './FormField'
+import { FormButton, FormSelect, FormTextarea, FormInput, PrimaryButton } from './FormField'
 import { Action } from './Workbench'
 import AppIcon, { type IconName } from './AppIcon'
 import FileTypeIcon from './FileTypeIcon'
@@ -63,6 +63,45 @@ function Thumbnail({ item, icon }: Pick<ReturnType<typeof describe>, 'item' | 'i
   </span>
 }
 
+function Versions({item,value,setValue}:{item:Output;value:OutputPreview;setValue:(value:OutputPreview)=>void}){
+  const doc=value.document!
+  const [field,select]=useState(0)
+  const [draft,edit]=useState<string>()
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const change=async(action:'read'|'save'|'export',version=doc.version)=>{
+    setBusy(true);setError('')
+    try{
+      const result=await window.electronAPI.automation.revision(item,{action,version:version||undefined,base:doc.hash,field,text:draft})
+      setValue(result);edit(undefined);select(0)
+    }catch(e){setError((e as Error).message)}finally{setBusy(false)}
+  }
+  return <>
+    <p className={styles.muted}>{doc.label}</p>
+    {doc.thumbnail&&<img alt="静态网页预览" src={doc.thumbnail}/>}
+    {!!doc.fields.length&&<>
+      <FormSelect ariaLabel="文件版本" disabled={busy||draft!==undefined} value={doc.version||'original'}
+        options={[{value:'original',label:'当前原件'},...doc.versions.map((v,i)=>({value:v,label:'版本 '+(doc.versions.length-i)+' · '+new Date(Number(v.slice(0,13))).toLocaleString()}))]}
+        onChange={v=>void change('read',v==='original'?'':v)}/>
+      {doc.fields.length>1&&<FormSelect ariaLabel="正文片段" disabled={busy||draft!==undefined} value={String(field)}
+        options={doc.fields.map((text,i)=>({value:String(i),label:(i+1)+' · '+text.slice(0,38)}))} onChange={v=>select(Number(v))}/>}
+      {draft!==undefined&&<FormTextarea aria-label="编辑副本" rows={6} disabled={busy} value={draft} onChange={e=>edit(e.target.value)}/>}
+      <div className={styles.row}>
+        {draft===undefined?<>
+          <FormButton disabled={busy} onClick={()=>edit(doc.fields[field])}>编辑副本</FormButton>
+          <FormButton disabled={busy} onClick={()=>void change('export')}>另存此版本</FormButton>
+        </>:<>
+          <FormButton disabled={busy||!draft.trim()} onClick={()=>void change('save')}>保存为新版本</FormButton>
+          <FormButton disabled={busy} onClick={()=>edit(undefined)}>取消编辑</FormButton>
+        </>}
+      </div>
+      {doc.notice&&<p role="status">{doc.notice}</p>}
+      {error&&<p role="alert">{error}</p>}
+      {doc.difference&&<details><summary>与当前原件比较 · 前 40 处文字差异</summary><pre className={styles.code}>{doc.difference}</pre></details>}
+    </>}
+  </>
+}
+
 function Preview({ item }: { item: Output }) {
   const [preview, setPreview] = useState<OutputPreview>()
   const [error, setError] = useState('')
@@ -80,6 +119,7 @@ function Preview({ item }: { item: Output }) {
   if (!preview) return <p role="status">正在加载预览…</p>
   if (preview.format === 'image') return <img src={preview.content} alt={item.title} style={{ maxWidth:'100%', maxHeight:'55vh' }} />
   return <>
+    {preview.document&&<Versions item={item} value={preview} setValue={setPreview}/>}
     <p className={styles.muted}>{preview.format === 'diff' ? '快照中的增删行' : '文本预览'}{preview.content.length >= 100000 ? ' · 仅显示前 10 万字符' : ''}</p>
     <pre className={styles.code}>{preview.content || '暂无内容'}</pre>
   </>
@@ -214,7 +254,7 @@ export default function OutputCenter({ openSource, onCreate }: { openSource: (it
         <div className={layout.preview}>
           <p>{selected.source}</p>
           {selected.path && <p>{selected.path}</p>}
-          <Preview item={selected} />
+          <Preview key={outputKey(selected)} item={selected} />
         </div>
         {folderError && <p role="alert" className={styles.error}>{folderError}</p>}
         <footer className={styles.row}>

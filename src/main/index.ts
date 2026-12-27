@@ -1980,6 +1980,7 @@ ipcMain.handle('projects:checkpoint', (event, id: string) => {
 ipcMain.handle('automation:list', event => { assertMainFrame(event); return listSchedules(); });
 ipcMain.handle('automation:change', (event, change) => { assertMainFrame(event); return updateSchedule(change); });
 ipcMain.handle('automation:preview', (event, item) => { assertMainFrame(event); return previewOutput(item); });
+ipcMain.handle('automation:revision',(event,item,change)=>{assertMainFrame(event);return previewOutput(item,change);});
 ipcMain.handle('automation:outputs', event => { assertMainFrame(event); return listOutputs(); });
 ipcMain.handle('extensions:list', event => { assertMainFrame(event); return connections(); });
 ipcMain.handle('extensions:chat-enabled', event => { assertMainFrame(event); return chatMcpEnabled(); });
