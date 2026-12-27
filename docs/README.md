@@ -2,6 +2,8 @@
 
 [项目首页](../README.md) · [使用指南](user-guide.md) · [技术架构](technical-architecture.md)
 
+本轮更新见[受控操作、监控与交付](agent-upgrade.md)、[分期清单](roadmap/agent-upgrade.md)和[回归与变更记录](testing/agent-upgrade.md)。
+
 参阅[执行内核交付清单](roadmap/kernel-delivery.md)和[安装、验收与变更记录](testing/kernel-release.md)。上阶段内核和运行环境更新见 [Sage 2.0 实施清单](roadmap/sage-kernel-modernization.md)。默认分支的界面和可用命令可能不同。下列 npm 命令均在仓库根目录执行。
 
 ## 按问题查找
