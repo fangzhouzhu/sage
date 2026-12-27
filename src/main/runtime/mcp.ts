@@ -331,7 +331,7 @@ export async function runMcp(name: string, prompt: string, host: McpRun) {
       ...(plugin ? [{ role: 'user' as const, content: '插件说明：' + plugin.systemPrompt }] : []),
       { role: 'user', content: prompt },
     ]
-    while (runtime.nextRound(limits)) {
+    for (const _round of runtime.rounds(() => limits)) {
       authorize()
       const input = estimateTokens([messages, tools])
       preflight(store, state.runId, policy, input, 2048)

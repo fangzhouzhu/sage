@@ -630,7 +630,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     verification.plan.size, duplicateRounds, editing);
   let roundLimit = Math.max(availableRounds(), draft ? runtime.state.round + draft.total - draft.parts.length + 3 : 0);
   // Keep the final text-only round available even after the command budget is spent.
-  while (runtime.nextRound({ rounds: roundLimit, calls: stopReason ? Infinity : commandLimit })) {
+  for (const _round of runtime.rounds(() => ({ rounds: roundLimit, calls: stopReason ? Infinity : commandLimit }))) {
     const round = runtime.state.round - 1;
     const roundKind = remaining.length ? 'queue' : 'model';
     options.signal?.throwIfAborted();

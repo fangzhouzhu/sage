@@ -1,4 +1,5 @@
-import { modelRequest, modelTimeout } from './modelGateway';
+import { channel } from 'node:diagnostics_channel';
+import { chatModelRequest, modelRequest, modelTimeout } from './modelGateway';
 import { fingerprint } from './toolGuard';
 import { randomUUID } from 'node:crypto';
 import type { CompatibleToolCall } from '../openaiCompatible';
@@ -16,7 +17,14 @@ export type ToolReceipt = {
   status: Status; durationMs: number; effect?: string;
 };
 // Optional on disk so existing v2 task checkpoints remain readable.
-export type RunState = { runId: string; round: number; calls: number; steps?: ToolReceipt[] };
+export type RunEvent = {
+  runId: string; stepId: string; attempt: number; timestamp: number; round: number;
+  kind: 'run' | 'round' | 'model' | 'tool' | 'phase';
+  status: Status | 'started' | 'paused' | 'resumed' | 'activity' | 'closed';
+  payload: { durationMs?: number; tokens?: number; phase?: string };
+};
+const lifecycle = channel('sage.kernel.run');
+export type RunState = { events?: RunEvent[]; eventSequence?: number; runId: string; round: number; calls: number; steps?: ToolReceipt[] };
 export const newRun = (): RunState => ({ runId: randomUUID(), round: 0, calls: 0, steps: [] });
 
 export function validBatch(calls: CompatibleToolCall[]): boolean {
@@ -69,12 +77,63 @@ type Outcome<T> = ToolReceipt & ({ executed: true; value: T } | { executed: fals
 export class AgentRuntime {
   private sequence = 0;
   constructor(readonly state: RunState, readonly signal?: AbortSignal,
-    private readonly observe?: (receipt: ToolReceipt) => void) {}
+    private readonly observe?: (receipt: ToolReceipt) => void) {
+    this.event('run', state.eventSequence ? 'resumed' : 'started');
+  }
+
+  event(kind: RunEvent['kind'], status: RunEvent['status'], payload: RunEvent['payload'] = {}, stepId?: string, attempt = 1) {
+    const s = this.state;
+    s.eventSequence = (s.eventSequence ?? 0) + 1;
+    const event: RunEvent = { runId: s.runId, stepId: stepId ?? s.runId + '/event/' + s.eventSequence,
+      timestamp: Date.now(), round: s.round, attempt, kind, status, payload };
+    const events = s.events ??= [];
+    events.push(event);
+    if (events.length > 128) events.shift();
+    if (lifecycle.hasSubscribers) lifecycle.publish(event);
+    return event.stepId;
+  }
+
+  *rounds(limits: () => RunLimits) {
+    try {
+      while (this.nextRound(limits())) {
+        yield this.state.round;
+        this.signal?.throwIfAborted();
+      }
+    } finally {
+      // Closing an inference loop is not evidence that its deliverable passed.
+      this.event('run', this.signal?.aborted ? 'cancelled' : 'closed');
+    }
+  }
+
+  private async inference<T>(work: (beat: () => void) => Promise<T>) {
+    this.signal?.throwIfAborted();
+    const start = Date.now();
+    let last = 0;
+    const id = this.event('model', 'started');
+    try {
+      const value = await work(() => {
+        if (Date.now() - last >= 1000) { last = Date.now(); this.event('model','activity',{},id); }
+      });
+      this.signal?.throwIfAborted();
+      const tokens = (value as { metadata?: { totalTokens?: number } } | undefined)?.metadata?.totalTokens;
+      this.event('model','completed',{ durationMs: Date.now() - start, ...(Number.isFinite(tokens) ? { tokens } : {}) },id);
+      return value;
+    } catch (error) {
+      this.event('model', this.signal?.aborted ? 'cancelled' : failureStatus(String(error)), {durationMs:Date.now()-start},id);
+      throw error;
+    }
+  }
+
+  stream<T>(invoke: (signal: AbortSignal, activity: () => void) => Promise<T>) {
+    return this.inference(beat => chatModelRequest((signal, activity) =>
+      invoke(signal, () => { activity(); beat(); }), this.signal));
+  }
 
   nextRound(limits: RunLimits): boolean {
     this.signal?.throwIfAborted();
     if (this.state.round >= limits.rounds || this.state.calls >= limits.calls) return false;
     this.state.round++;
+    this.event('round','started');
     return true;
   }
 
@@ -86,7 +145,7 @@ export class AgentRuntime {
   }
 
   model<T>(invoke: (signal: AbortSignal) => Promise<T>, timeoutMs: number = executionTimeout.model, label = '模型响应') {
-    return modelRequest(invoke, this.signal, timeoutMs, label);
+    return this.inference(() => modelRequest(invoke, this.signal, timeoutMs, label));
   }
 
   async dispatch<T>(call: CompatibleToolCall, limits: RunLimits | 'external', invoke: (args: Args, signal: AbortSignal) => Promise<T>,
@@ -104,6 +163,7 @@ export class AgentRuntime {
       const receipt = { runId, round, stepId, callId: call.id, name, status, effect, attempt,
         timestamp, payload: { tool: name, round }, durationMs: timestamp - started };
       steps.push(receipt);
+      this.event('tool',status,{ durationMs: receipt.durationMs },stepId,attempt);
       this.observe?.(receipt);
       return receipt;
     };

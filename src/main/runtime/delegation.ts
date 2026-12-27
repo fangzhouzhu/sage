@@ -121,7 +121,8 @@ export async function delegate(raw: string, model: Inference, confirm: Confirm, 
             messages.push({ role: 'assistant', content: result.content });
             return JSON.parse(result.content);
           };
-          for (let round = 0; round < job.rounds; round++) {
+          for (const number of child.rounds(() => ({ rounds: job.rounds, calls: job.rounds + 1 }))) {
+            const round = number - 1;
             const response = await ask(round);
             const query = z.object({ read: z.string() }).strict().safeParse(response);
             if (query.success) {

@@ -1,4 +1,3 @@
-import { chatModelRequest } from './modelGateway';
 import { AgentRuntime, isMutation, newRun, validBatch, type RunState } from './agentRuntime';
 import type { CompatibleMessage, CompatibleToolCall } from '../openaiCompatible';
 import type { TaskPhase } from '../../shared/taskWorkflow';
@@ -49,8 +48,8 @@ function taskBody(content: string): string {
 export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Promise<string> {
   const runtime = new AgentRuntime(state, host.signal);
   const model = async (messages: CompatibleMessage[], tools: boolean, maxTokens: number) => {
-    const request = (budget:number) => chatModelRequest((signal, activity) =>
-      host.model(messages, tools, budget, signal, activity), host.signal);
+    const request = (budget:number) => runtime.stream((signal, activity) =>
+      host.model(messages, tools, budget, signal, activity));
     let reply = await request(maxTokens);
     if (tools && reply.toolCalls.length && ['length','max_tokens'].includes(reply.finishReason ?? '')) {
       host.event('thinking','重新请求工具参数','上一批输出被截断，未执行任何不完整指令。');
@@ -65,7 +64,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
     return { ...base, calls: base.calls + repairs * 4, searches: base.searches + repairs * 2, rounds: base.rounds + repairs * 4 };
   };
   state.draft = taskBody(state.draft);
-  const enter = async (phase: TaskPhase) => { state.phase = phase; await host.save(state); };
+  const enter = async (phase: TaskPhase) => { state.phase = phase; runtime.event('phase','started',{phase}); await host.save(state); };
   if (state.pending?.mutating && !Object.hasOwn(state.receipts, state.pending.id)) throw new WorkflowBlockedError(`上次执行 ${state.pending.name} 时中断，结果尚不确定。请先核对文件或外部状态，不能自动重复执行。`, 'UNCERTAIN_SIDE_EFFECT');
   if (state.phase === 'planning') {
     await host.ready();
@@ -85,7 +84,8 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
     host.event('plan', '执行计划', state.plan);
     await enter('working');
   }
-  while (state.phase === 'working') {
+  const rounds = runtime.rounds(limitsForRun);
+  try { while (state.phase === 'working') {
     await host.ready();
     const limits = limitsForRun();
     // Resume an interrupted batch by completing its outstanding calls before asking the model again.
@@ -93,7 +93,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
     const position = lastAssistant ? state.messages.lastIndexOf(lastAssistant) : -1;
     let calls = lastAssistant?.tool_calls?.filter(call => !state.messages.slice(position + 1).some(message => message.role === 'tool' && message.tool_call_id === call.id)) ?? [];
     if (!calls.length) {
-      if (!runtime.nextRound(limits)) { await enter('synthesizing'); break; }
+      if (rounds.next().done) { await enter('synthesizing'); break; }
       const response = await model(state.messages, true, 6144);
       if (response.toolCalls.length && ['length', 'max_tokens'].includes(response.finishReason ?? '')) {
         throw new WorkflowBlockedError('工具响应被截断，未执行这一批。', 'INVALID_TOOL_RESPONSE');
@@ -152,6 +152,7 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
       if (outcome.status === 'cancelled') throw new WorkflowBlockedError('工具调用已取消。', 'TOOL_CANCELLED');
     }
   }
+  } finally { rounds.return(); }
   if (state.phase === 'synthesizing') {
     host.event('thinking', '整理已有资料', '进入独立汇总阶段，停止追加工具调用；保留已有来源和未解决问题。');
     for (let attempt = 0; attempt < 2; attempt++) {

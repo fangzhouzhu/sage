@@ -3,7 +3,7 @@ import { resolveTaskStrategy } from './runtime/taskStrategy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ConversationModel } from '../shared/conversationModel';
 import { orderedTools } from './runtime/parallelTools';
-import { chatModelRequest, connection, ollamaBase } from './runtime/modelGateway';
+import { connection, ollamaBase } from './runtime/modelGateway';
 import { assertModelAvailable, modelThinkingLevel } from '../shared/modelAvailability';
 import { extractMathExpression } from './queryRouting';
 import type { EvidenceSource } from '../shared/evidence';
@@ -1215,11 +1215,11 @@ export async function chatWithAgent(
 
     let retryTruncated = false;
     // 最多执行 8 轮工具调用，避免无限循环
-    while (runtime.nextRound(limits)) {
+    for (const _round of runtime.rounds(() => limits)) {
       signal?.throwIfAborted();
       const stream = webOnly ? createAssistantTextStream(onToken) : undefined;
       let streamed = false;
-      const response = await chatModelRequest((signal, onActivity) => invokeOpenAICompatibleChat({
+      const response = await runtime.stream((signal, onActivity) => invokeOpenAICompatibleChat({
         onActivity,
         maxTokens: retryTruncated ? 16384 : undefined,
         onContent: stream ? chunk => { streamed = true; stream.append(chunk); } : () => {},
@@ -1230,7 +1230,7 @@ export async function chatWithAgent(
         thinkingLevel: onlineThinkingLevel(route.model),
         onRetry: notice => onToolCall('model_retry', { attempt: notice.attempt + 1, limit: notice.limit }),
         signal,
-      }), signal).catch((error: unknown) => {
+      })).catch((error: unknown) => {
         if (!(error instanceof ModelTransportError) ||
           !/^HTTP_(400|422)$/.test(error.code) ||
           !/(?:function|tool)[ _-]*call(?:ing)?s? (?:is |are )?not supported|does not support (?:function|tool)[ _-]*call/i.test(error.message)) throw error;
@@ -1369,7 +1369,7 @@ export async function chatWithAgent(
   ];
 
   const localGoal = messages.at(-1);
-  while (runtime.nextRound(limits)) {
+  for (const _round of runtime.rounds(() => limits)) {
     signal?.throwIfAborted();
 
     const view = turnContext(messages, route.model, true, permittedTools, 8192, localGoal);

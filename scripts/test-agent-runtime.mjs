@@ -235,3 +235,22 @@ test('simultaneous conversations isolate routes, credentials and thinking across
   assert.throws(() => run('removed'), /重新选择/)
   assert.equal(agent.getChatModel(), 'default')
 })
+
+test('shared loop emits bounded correlated model events and cancels before a new round', async () => {
+  const stop = new AbortController()
+  const runtime = new AgentRuntime(newRun(),stop.signal)
+  const run = async () => {
+    for(const round of runtime.rounds(()=>limits)) {
+      assert.equal(round,1)
+      await runtime.stream(async (_,activity)=>{ activity(); return {content:'private fixture',metadata:{totalTokens:9}} })
+      stop.abort()
+    }
+  }
+  await assert.rejects(run(),/abort/i)
+  const events = runtime.state.events
+  assert.equal(events.at(-1).status,'cancelled')
+  assert.equal(events.find(e=>e.status==='completed').payload.tokens,9)
+  assert.ok(!JSON.stringify(events).includes('private fixture'))
+  for(let i=0;i<150;i++) runtime.event('phase','started')
+  assert.equal(events.length,128)
+})
