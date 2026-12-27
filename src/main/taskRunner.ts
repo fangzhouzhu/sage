@@ -1,6 +1,7 @@
 import { answerView } from '../shared/answerView'
 import { answerPrompt } from './prompts/agentPrompts';
 import { deckIntent, slideCount } from '../shared/artifactRequirements';
+import { taskSpec, verifySpec } from './runtime/taskSpec';
 import { literalAnswer, parsePlan } from './runtime/taskRequirements';
 import { connection } from './runtime/modelGateway';
 import { dataRoot } from './runtime/dataLocation'
@@ -89,6 +90,7 @@ export type Task = {
   outputFiles: string[]; // 生成的文件路径
   artifactRequirements?: ArtifactRequirements;
   verification?: TaskVerification;
+  spec?: ReturnType<typeof taskSpec>;
   strategy?: TaskStrategy;
   evidence?: TaskEvidence[];
   evidenceIssues?: string[];
@@ -685,6 +687,7 @@ async function runTask(task: Task): Promise<void> {
   // Workflow IDs survive checkpoint recovery. Record each dispatch separately.
   const attempt: TaskAttempt = { firstStep: task.steps.length, startedAt: Date.now(), resumed: !!task._workflow };
   (task.attempts ??= []).push(attempt);
+  task.spec = taskSpec(task);
   updateCheckpoint(task, { node: "queued", canResume: true });
   pushUpdate(task);
   saveTasks();
@@ -711,6 +714,8 @@ async function runTask(task: Task): Promise<void> {
     if (task._workflow) { task._workflow.phase = 'verifying'; await saveWorkflow(task, task._workflow); }
     task.verification = await verifyTaskArtifacts({ ...task, artifactRequirements: task.artifactRequirements }, taskSignal(task));
     taskSignal(task);
+    task.verification.checks.push(...verifySpec(task));
+    task.verification.passed &&= task.verification.checks.every(c=>c.ok);
     if (!task.verification.passed) {
       throw new Error(`成果验收未通过：${task.verification.checks.filter(check => !check.ok).map(check => `${check.path ? check.path + '：' : ''}${check.message}`).join('；')}`);
     }
@@ -735,13 +740,14 @@ async function runTask(task: Task): Promise<void> {
       addStep(task, { type: 'error', label: task.status === 'cancelled' ? '工具调用已取消' : err instanceof TaskEvidenceError || err instanceof WorkflowBlockedError ? '需要继续处理' : '任务执行失败', content: err?.message || String(err) });
     }
   } finally {
+    task.spec = taskSpec(task);
     attempt.endedAt = Date.now();
     releaseSlot(task.id);
     if (activeRuns.get(task.id) === controller) activeRuns.delete(task.id);
     saveTasks();
     pushUpdate(task);
     if (task.scheduleId && !isShutdownPending() && Notification?.isSupported()) {
-      const body = task.status === 'completed' ? '任务已完成，可在资料空间查看。' : '任务未完成，请在任务中心查看。';
+      const body = task.status === 'completed' && task.verification?.passed ? '任务已完成，可在资料空间查看。' : '任务未完成，请在任务中心查看。';
       try { new Notification({ title: 'Sage 定时任务', body }).show(); }
       catch (error) { writeAppLog('warn', 'schedules', '无法显示任务通知', String(error)); }
     }
@@ -757,6 +763,7 @@ async function saveWorkflow(task: Task, state: WorkflowState): Promise<void> {
   taskSignal(task);
   task._workflow = state;
   task.workflow = workflowView(state);
+  task.spec = taskSpec(task);
   updateCheckpoint(task, { node: state.phase, round: state.round, toolCallCount: state.calls, canResume: !state.pending?.mutating });
   saveTasks();
   await flushTaskWrites();
@@ -839,7 +846,7 @@ async function runTaskWithOpenAI(task: Task, model: string, provider: import("./
       addStep(task, { type: 'thinking', label: '目标与处理方式', content: describeTaskStrategy(task.strategy) });
       return plan;
     },
-    limits: () => (task.strategy ?? resolveTaskStrategy(task.prompt)).budget,
+    limits: () => taskSpec(task).budget,
     execute: (name, args, signal) => executeTaskTool(task, name, args, { signal }),
     validateTool: (name, args) => {
       if (!['write_file', 'append_file', 'write_json', 'insert_into_file', 'replace_in_file', 'replace_regex_in_file'].includes(name)) return null;
