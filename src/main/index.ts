@@ -82,7 +82,8 @@ import { recordTrace } from "./runtime/trace";
 import { ModelTransportError } from './runtime/modelTransport';
 import { writeAppLog } from "./runtime/logger";
 import { runDirectTimeQuery } from "./runtime/directTimeQuery";
-import { defaultToolPermissions, withToolPermissions } from './runtime/toolPermissions';
+import { codexReview } from './runtime/codexAdapter';
+import { defaultToolPermissions, getToolPermissions, isProjectOperationAllowed, withToolPermissions } from './runtime/toolPermissions';
 import { deckIntent } from '../shared/artifactRequirements';
 import { conversationWorkspace } from './runtime/workspaces';
 import { wantsConversationCommands } from './runtime/commandRouting';
@@ -1204,6 +1205,18 @@ ipcMain.handle(
         return;
       }
       const pinned = checkpointStore?.local();
+      if (/^\/codex(?:\s|$)/.test(message.trim())) {
+        if (pinned || !approvalProject || !checkpointStore || retryContext!==undefined ||
+            !getToolPermissions().allowNetwork || !isProjectOperationAllowed('read'))
+          throw new Error('仅允许有网络和读取权限的非本地限定项目发起独立审查。');
+        const text=message.trim().slice(6).trim();
+        if (!process.env.SAGE_CODEX_BIN || !process.env.SAGE_CODEX_HOME || !text) throw new Error('请配置独立 Codex 服务并提供审查文本。');
+        if (await requestToolApproval({toolName:'codex review',args:{},preview:'仅将本条命令后的文本交给独立 Codex 配置进行审查。可能使用外部服务与额度，不附加项目文件或历史。'}))
+          await codexReview(text,signal,emitToken);
+        else emitToken('已取消独立审查。');
+        emitDone();
+        return;
+      }
       if (pinned && retryContext !== undefined) throw new Error('本地限定会话请使用 /resume 或重新提交，不执行通用在线重试。');
       if (checkpointStore && retryContext === undefined) {
         const command = message.trim();

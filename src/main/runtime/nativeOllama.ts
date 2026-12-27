@@ -18,7 +18,11 @@ export function nativeMessages(messages: CompatibleMessage[]) {
 }
 
 // Native project options (num_ctx and num_predict) are not portable Chat Completions fields.
-export async function nativeOllama(base: string, model: string, messages: CompatibleMessage[],
+import {observeModel} from './modelEvents'
+export function nativeOllama(...args:Parameters<typeof invoke>){
+  return observeModel('ollama',args[1],args[6],()=>invoke(...args))
+}
+async function invoke(base: string, model: string, messages: CompatibleMessage[],
   tools: CompatibleToolDefinition[], window: number, maxTokens: number, signal: AbortSignal,
   progress: (count: number, text: string) => void, transport: typeof fetch) {
   signal.throwIfAborted();

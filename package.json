@@ -29,7 +29,7 @@
     "test:pdf": "node --test scripts/test-pdf-reports.mjs scripts/test-report-images.mjs && node scripts/verify-pdf-layout.mjs",
     "test:sandbox": "node scripts/test-sandbox.mjs",
     "test:worker": "node --test scripts/test-task-process.mjs",
-    "test:runtime": "node --test scripts/test-agent-runtime.mjs scripts/test-model-contract.mjs",
+    "test:runtime": "node --test scripts/test-agent-runtime.mjs scripts/test-model-contract.mjs scripts/test-adapter.mjs",
     "evals:local": "node scripts/compare-local-models.mjs",
     "evals:baseline": "node scripts/local-baseline.mjs",
     "evals:strategies": "node scripts/compare-strategies.mjs",

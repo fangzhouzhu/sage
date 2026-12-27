@@ -1,3 +1,4 @@
+import { observeModel } from './runtime/modelEvents';
 import { chatModelRequest } from './runtime/modelGateway';
 import { defineTool, toolSchemas } from './tools/schemas';
 import { createAssistantTextStream, stripPrivateReasoning } from "../shared/assistantText";
@@ -470,7 +471,12 @@ async function readProjectStream(
   }
 }
 
-export async function invokeOpenAICompatibleChat(options: {
+export function invokeOpenAICompatibleChat(options: Parameters<typeof invokeTurn>[0]) {
+  const {onContent,settings,model,signal}=options;
+  return observeModel(settings.provider ?? 'compatible',model,signal,delta=>invokeTurn({...options,
+    onContent:onContent ? text=>{delta(text);onContent(text)} : undefined}));
+}
+async function invokeTurn(options: {
   onContent?: (text: string) => void;
   onActivity?: () => void;
   settings: OnlineProviderSettings;
@@ -549,7 +555,7 @@ export async function invokeOpenAICompatibleChat(options: {
   }
 
   if (options.onContent && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
-    return readProjectStream(response, options.onActivity ?? (() => {}), options.onContent);
+    return readProjectStream(response, options.onActivity ?? (() => {}), options.onContent, true);
   }
   if (options.onProjectProgress && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
     return readProjectStream(response, options.onProjectProgress, undefined, true);
@@ -575,7 +581,7 @@ export async function invokeOpenAICompatibleChat(options: {
     content: parsed.sanitizedContent,
     reasoningContent: message?.reasoning_content,
     finishReason: data.choices?.[0]?.finish_reason,
-    metadata: options.onProjectProgress ? readCompletionMetadata(data, data.choices?.[0]?.native_finish_reason) : undefined,
+    metadata: readCompletionMetadata(data, data.choices?.[0]?.native_finish_reason),
     toolCalls:
       message?.tool_calls && message.tool_calls.length > 0
         ? message.tool_calls
@@ -594,7 +600,9 @@ type ChatStreamOptions = {
 };
 
 export function streamOpenAICompatibleChat(options: ChatStreamOptions): Promise<string> {
-  return chatModelRequest((signal, onActivity) => streamChat({ ...options, signal, onActivity }), options.signal);
+  return observeModel(options.settings.provider ?? 'compatible',options.model,options.signal,(delta,report)=>
+    chatModelRequest((signal, onActivity) => streamChat({ ...options, signal, onActivity, report,
+      onToken:text=>{delta(text);options.onToken(text)} }), options.signal));
 }
 
 // A continuation has no tools, never replays side effects, and can run at
@@ -618,11 +626,11 @@ export async function continueVisible(options: ChatStreamOptions, output: Return
   return output.finish(!rest || ['length','max_tokens'].includes(tail.finishReason ?? ''));
 }
 
-async function streamChat(options: ChatStreamOptions & { onActivity: () => void }): Promise<string> {
+async function streamChat(options: ChatStreamOptions & { onActivity: () => void; report:(result:{finishReason?:string;metadata?:CompatibleResponseMetadata})=>void }): Promise<string> {
   const { settings, model, messages, onToken, signal } = options;
   if (settings.provider === CHATGPT_PLAN_PROVIDER) {
     const text = createAssistantTextStream(onToken);
-    await invokeChatGPTPlan(settings.apiKey ?? '', model, messages, undefined, { ...options, onContent: text.append });
+    options.report(await invokeChatGPTPlan(settings.apiKey ?? '', model, messages, undefined, { ...options, onContent: text.append }));
     return text.finish(false);
   }
   const resolved = ensureOnlineSettings(settings, model);
@@ -665,8 +673,11 @@ async function streamChat(options: ChatStreamOptions & { onActivity: () => void 
     const choice = data.choices?.[0];
     text.append(getCompatibleTextContent(choice?.message?.content));
     finishReason = choice?.finish_reason;
+    options.report({finishReason,metadata:readCompletionMetadata(data,choice?.native_finish_reason)});
   } else {
-    ({ finishReason } = await readProjectStream(response, options.onActivity, text.append));
+    const result=await readProjectStream(response, options.onActivity, text.append,true);
+    finishReason=result.finishReason;
+    options.report(result);
   }
   if (finishReason === 'length' || finishReason === 'max_tokens') {
     return continueVisible(options,text,text.visible());

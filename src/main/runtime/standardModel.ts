@@ -32,7 +32,11 @@ function promptFor(messages: CompatibleMessage[]): LanguageModelV4Prompt {
   });
 }
 
-export async function standardTurn(baseURL: string, model: string, messages: CompatibleMessage[],
+import {observeModel} from './modelEvents'
+export function standardTurn(...args:Parameters<typeof invoke>){
+  return observeModel('ollama',args[1],args[4],()=>invoke(...args))
+}
+async function invoke(baseURL: string, model: string, messages: CompatibleMessage[],
   definitions: CompatibleToolDefinition[], signal: AbortSignal, transport: typeof fetch = fetch) {
   signal.throwIfAborted();
   const provider = createOpenAICompatible({ name: 'ollama', baseURL,

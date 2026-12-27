@@ -540,7 +540,11 @@ function toOllamaMessage(msg: ChatMessage): OllamaChatMessage {
   };
 }
 
-async function streamFromOllamaApi(
+import {observeModel} from './runtime/modelEvents'
+function streamFromOllamaApi(model:string,messages:OllamaChatMessage[],token:(text:string)=>void,signal?:AbortSignal){
+  return observeModel('ollama',model,signal,delta=>streamLocal(model,messages,text=>{delta(text);token(text)},signal))
+}
+async function streamLocal(
   modelName: string,
   messages: OllamaChatMessage[],
   onToken: (token: string) => void,
