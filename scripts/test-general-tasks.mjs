@@ -319,3 +319,11 @@ test('synthetic AI and robotics daily brief searches, reads both sources and per
   assert.equal(restored.evidence.length,2)
   for (const fact of [...facts,...links]) assert.ok(restored.result.includes(fact))
 })
+test('real runner corrects a malformed answer without replaying collection',async t=>{
+  const verify=load('src/main/runtime/artifactValidation.ts').verifyTaskArtifacts
+  const {task,requests}=await runScenario(t,'只返回 JSON 数组',n=>({content:n===1?'计划':n===2?'{}':'[323]',toolCalls:[]}),assert.fail,verify)
+  assert.equal(task.verification.passed,true)
+  assert.equal(task.result,'[323]')
+  assert.equal(requests.length,3)
+  assert.equal(requests.at(-1).tools,undefined)
+})

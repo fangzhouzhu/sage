@@ -204,3 +204,19 @@ test('task metadata stays out of direct, synthesized and resumed deliverables', 
     assert.equal(state.draft, body)
   }
 })
+
+test('repair keeps the evidence and cannot issue another write',async()=>{
+  const state=newWorkflow()
+  state.phase='checking';state.draft='bad';state.receipts.saved='verified'
+  const result=await runWorkflow(state,host({
+    model:async(_,tools)=>{assert.equal(tools,false);return {content:'[1]',toolCalls:[]}},
+    execute:async()=>assert.fail(),check:value=>value==='[1]'?[]:['格式核验 · JSON']
+  }))
+  assert.equal(result,'[1]')
+  assert.equal(state.receipts.saved,'verified')
+  assert.equal(state.revisions[0].kind,'format')
+})
+test('persisted inference ceiling prevents a new request',async()=>{
+  const state=newWorkflow();state.requests=40
+  await assert.rejects(runWorkflow(state,host({model:()=>assert.fail()})),e=>e.code==='RUN_BUDGET')
+})

@@ -2,7 +2,7 @@ import { answerView } from '../shared/answerView'
 import { answerPrompt } from './prompts/agentPrompts';
 import { deckIntent, slideCount } from '../shared/artifactRequirements';
 import { taskSpec, verifySpec } from './runtime/taskSpec';
-import { literalAnswer, parsePlan } from './runtime/taskRequirements';
+import { checkTaskText, literalAnswer, parsePlan } from './runtime/taskRequirements';
 import { connection } from './runtime/modelGateway';
 import { dataRoot } from './runtime/dataLocation'
 import type { ApprovalScope } from '../shared/approvalMode';
@@ -732,7 +732,7 @@ async function runTask(task: Task): Promise<void> {
     if (!isTaskCancelled(task)) {
       task.status = err?.code === 'TOOL_CANCELLED' ? 'cancelled' : err instanceof TaskEvidenceError || err instanceof WorkflowBlockedError ? 'blocked' : 'failed';
       if (task._workflow) {
-        const budgetExhausted = err instanceof WorkflowBlockedError && err.code === 'EVIDENCE_INSUFFICIENT';
+        const budgetExhausted = err instanceof WorkflowBlockedError && ['EVIDENCE_INSUFFICIENT','RUN_BUDGET','MISSING_RECEIPT'].includes(err.code);
         const recoverable = task.status !== "cancelled" && !task._workflow.pending?.mutating && !budgetExhausted;
         task.workflow = { ...workflowView(task._workflow), recoverable, failure: { phase: task._workflow.phase, code: err?.code || 'TASK_STAGE_FAILED', message: err?.message || String(err), recoverable } };
         if ((budgetExhausted || !task.result.trim()) && task._workflow.draft.trim()) task.result = task._workflow.draft;
@@ -867,6 +867,12 @@ async function runTaskWithOpenAI(task: Task, model: string, provider: import("./
       }
       const issues = evaluateTaskEvidence(task.strategy!, evidence, answer);
       task.evidenceIssues = issues;
+      if (!issues.length && !task.artifactRequirements?.requireFile) {
+        const checks=[...checkTaskText(task.prompt,answer),...verifySpec({...task,result:answer})];
+        if (checks.some(c=>!c.ok && c.message.includes('回执')))
+          throw new WorkflowBlockedError('操作未取得完成回执，请人工核对，避免重复执行。','MISSING_RECEIPT');
+        return checks.filter(c=>!c.ok).map(c=>'格式核验 · '+c.message);
+      }
       return issues;
     },
     collect: workflow => task.artifactRequirements?.requireFile && evaluateTaskEvidence(task.strategy!, evidence).length

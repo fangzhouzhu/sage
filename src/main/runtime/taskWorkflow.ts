@@ -3,6 +3,8 @@ import type { CompatibleMessage, CompatibleToolCall } from '../openaiCompatible'
 import type { TaskPhase } from '../../shared/taskWorkflow';
 
 export type WorkflowState = RunState & {
+  revisions?: {kind:'format'|'evidence'; round:number; issues:string[]}[];
+  inferenceMs?:number; requests?:number;
   deck?: import('./presentation/planner').Checkpoint;
   version: 2; phase: TaskPhase; messages: CompatibleMessage[]; plan: string; draft: string;
   searches: number; repairs: number;
@@ -48,8 +50,16 @@ function taskBody(content: string): string {
 export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Promise<string> {
   const runtime = new AgentRuntime(state, host.signal);
   const model = async (messages: CompatibleMessage[], tools: boolean, maxTokens: number) => {
-    const request = (budget:number) => runtime.stream((signal, activity) =>
-      host.model(messages, tools, budget, signal, activity));
+    const request = async (budget:number) => {
+      if ((state.requests??0)>=40 || (state.inferenceMs??0)>=1_800_000)
+        throw new WorkflowBlockedError('模型请求或时间预算已用尽，已保留证据。','RUN_BUDGET');
+      state.requests=(state.requests??0)+1;
+      const start=Date.now();
+      await host.save(state);
+      try {
+        return await runtime.stream((signal, activity) => host.model(messages, tools, budget, signal, activity));
+      } finally { state.inferenceMs=(state.inferenceMs??0)+Date.now()-start; }
+    };
     let reply = await request(maxTokens);
     if (tools && reply.toolCalls.length && ['length','max_tokens'].includes(reply.finishReason ?? '')) {
       await host.event('thinking','重新请求工具参数','上一批输出被截断，未执行任何不完整指令。');
@@ -168,7 +178,27 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
   if (state.phase === 'checking') {
     const issues = await host.check(state.draft);
     if (issues.length) {
+      const format = issues.every(issue=>issue.startsWith('格式核验'));
+      if (format) {
+        while (state.repairs < host.limits().qualityRetries) {
+          state.repairs++;
+          (state.revisions??=[]).push({kind:'format',round:state.round,issues:issues.slice(0,8)});
+          await host.event('thinking','修订计划 · 仅修正答案格式',issues.join('；'));
+          await host.save(state);
+          await host.ready();
+          const revised=await model([...state.messages,{role:'assistant',content:state.draft},
+            {role:'user',content:'只修正以下验收错误，不调用工具或重做已完成的操作。'+issues.join('；')}],false,8192);
+          if(revised.toolCalls.length || !revised.content.trim() || revised.finishReason==='length') continue;
+          state.draft=taskBody(revised.content);
+          await host.save(state);
+          return runWorkflow(state,host);
+        }
+        // Text-only correction failed. The host must record the final validation report.
+        await enter('verifying');
+        return state.draft;
+      }
       if (state.repairs < host.limits().qualityRetries) {
+        (state.revisions??=[]).push({kind:'evidence',round:state.round,issues:issues.slice(0,8)});
         state.repairs++;
         await host.event('thinking', '补充缺失证据', issues.join('；'));
         state.messages.push({ role: 'user', content: `证据核对尚未通过：${issues.join('；')}。请自行抓取缺失引用，失败时搜索替代原文，删除无法验证的断言和引用。不要要求用户补充信息，避免反复检索同一来源。` });
