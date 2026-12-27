@@ -1301,7 +1301,14 @@ ipcMain.handle(
             invokeOpenAICompatibleChat({ settings, model, messages, maxTokens, signal, preserveMessages: true, onProjectProgress: () => {} })
           };
           emitToken(command.startsWith('/delegate ')
-            ? await delegate(command.slice(10), inference, requestToolApproval, signal)
+            ? await delegate(command.slice(10), inference, requestToolApproval, signal, async name=>{
+              if (pinned && pinned!==name) throw Error('会话已固定本地模型。');
+              const local=connection('ollama',{});
+              if (!['127.0.0.1','localhost','[::1]'].includes(new URL(local.baseUrl!).hostname)) throw Error('仅支持本机子模型。');
+              await verifyLocal(name,signal,false);
+              return {provider:'ollama',model:name,request:(messages,maxTokens,stop)=>
+                invokeOpenAICompatibleChat({settings:local,model:name,messages,maxTokens,signal:stop,preserveMessages:true,onProjectProgress:()=>{}})};
+            })
             : await modelReview(command.slice('/review-model'.length).trim(), inference, requestToolApproval, signal));
           emitDone();
           return;

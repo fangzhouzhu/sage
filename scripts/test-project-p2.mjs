@@ -75,6 +75,14 @@ test('child loops isolate context, bound reads, and repair syntax before a singl
   const answer={summary:'done',evidence:'result = 1'}
   const invoke=(jobs,request,confirm=yes)=>scope.withProjectRoot(root,()=>delegate(JSON.stringify(jobs),
     {provider:'openai-compatible',model:'mock',request:async messages=>({content:JSON.stringify(await request(messages))})},confirm,signal))
+  const specialists=await invoke(['analysis','document'].map(role=>({...job,role})),messages=>{
+    assert.equal(messages.length,2)
+    assert.match(messages[0].content,/数据分析|面向读者/)
+    return answer
+  })
+  assert.match(specialists,/证据核对 2\/2/)
+  assert.match(await invoke([{...job,role:'analysis'}],()=>({...answer,replacement:'bad'})),/超出角色/)
+  await assert.rejects(invoke([{...job,localModel:'cloud'}],assert.fail),/本地子模型/)
   const report=await invoke([job,{...job,task:'second'}],messages=>{
     if(messages.length===2) return {read:'b.ts'}
     assert.equal(messages.length,4)

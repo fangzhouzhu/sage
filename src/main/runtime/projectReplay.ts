@@ -15,7 +15,7 @@ const statuses = ['started', 'resumed', 'completed', 'partial', 'failed', 'timeo
   'existing', 'skipped', 'stale', 'reconciled', 'discarded'] as const;
 const operations = ['read_file', 'list_directory', 'write_file', 'replace_in_file', 'apply_patch', 'verify_command',
   'search_files', 'search_file_content', 'run_project_command', 'verify_changes', 'test', 'lint', 'typecheck', 'build', 'check',
-  'browser', 'operate', 'symbols', 'git', 'review', 'tree', 'code', 'research', 'mcp', 'plugin', 'schedule', 'configured_window', 'compact_memory', 'balanced_memory', 'local_only', 'local_profile', 'online_profile'];
+  'browser', 'operate', 'symbols', 'git', 'review', 'tree', 'code', 'analysis', 'document', 'research', 'mcp', 'plugin', 'schedule', 'configured_window', 'compact_memory', 'balanced_memory', 'local_only', 'local_profile', 'online_profile'];
 type Status = typeof statuses[number];
 type Event = import('./projectBudget').Usage & {
   kind: typeof kinds[number]; status: Status; at: number; round: number;
