@@ -29,6 +29,8 @@ asarUnpack:
 extraResources:
   - from: build/licenses/NotoSansSC-OFL.txt
     to: licenses/NotoSansSC-OFL.txt
+  - from: build/sandbox/WindowStep.cs
+    to: sandbox/WindowStep.cs
   - from: build/sandbox/RestrictedNode.cs
     to: sandbox/RestrictedNode.cs
   - from: build/skills

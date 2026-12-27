@@ -1,3 +1,4 @@
+import { operate } from './operate';
 import { Worktrees } from './worktrees';
 import { lspQuery } from './lsp';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ import { assertWorkspaceAccess } from './workspaces';
 import { textAt } from './changeSet';
 import { toolPolicies } from '../tools/policy';
 
-export const actionCommand = /^\/(git|review|symbol|lsp|ui|tree)(?:\s|$)/;
+export const actionCommand = /^\/(git|review|symbol|lsp|ui|operate|tree)(?:\s|$)/;
 export async function projectAction(message: string, confirm: Confirm, signal?: AbortSignal, localOnly = false) {
   const root = currentProjectRoot();
   if (!root || !isProjectOperationAllowed('read')) throw new Error('当前对话不能访问项目。');
@@ -47,6 +48,14 @@ export async function projectAction(message: string, confirm: Confirm, signal?: 
     }
     if (verb === '/lsp') return lspQuery(first.slice(5).trim(), approve, signal);
     if (verb === '/symbol') return symbols(first.slice(8).trim(), signal);
+    if (verb === '/operate') {
+      if(localOnly)throw Error('本地限定会话禁止跨应用操作。');
+      const file=assertWorkspaceAccess(first.slice(9).trim());
+      const stat=lstatSync(file);
+      if(!stat.isFile()||stat.nlink!==1||stat.size>16000)throw Error('操作方案须为 16 KB 以内的普通文件。');
+      return operate(textAt(file)??'',join(dataRoot(),'browser-checks',state.runId),approve,signal??new AbortController().signal,
+        (step,ok)=>replay.emit('check',ok?'passed':'failed',{operation,step}));
+    }
     if (verb === '/ui') {
       const read = (name: string) => {
         const file = assertWorkspaceAccess(name);
