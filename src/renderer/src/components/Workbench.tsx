@@ -10,6 +10,7 @@ import { FormInput, FormSelect } from './FormField'
 import React, { useReducer, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CodeChange, FilePreview as FilePreviewData, Project, ProjectEntry } from '../../../preload'
 import type { Message } from '../types/conversation'
+import MemoryEditor from './MemoryEditor'
 import AppIcon, { type IconName } from './AppIcon'
 import PanelResize from './PanelResize'
 import CodeChangesCard from './CodeChangesCard'
@@ -350,7 +351,7 @@ export function FilePreview({ path, project, back, request, version: liveVersion
 }
 
 type TabContent =
-  | { kind: 'home' | 'changes' }
+  | { kind: 'home' | 'changes' | 'memory' }
   | { kind: 'files' | 'preview'; path: string }
   | { kind: 'interactive'; surface: Surface }
   | { kind: 'web'; url: string; title?: string }
@@ -358,6 +359,7 @@ type TabContent =
 const tabInfo = {
   interactive: ['交互视图', 'activity'],
   home: ['新标签页', 'plus'],
+  memory: ['记忆', 'document'],
   changes: ['文件变更', 'code'],
   files: ['项目文件', 'folder'],
   preview: ['文件预览', 'document'],
@@ -388,6 +390,7 @@ function updateTabs(state: WorkspaceState, action: TabAction): WorkspaceState {
   const existing = tabs.find(tab =>
     (content.kind === 'interactive' && tab.kind === 'interactive' && content.surface.messageId === tab.surface.messageId &&
       content.surface.key === tab.surface.key && content.surface.code === tab.surface.code) ||
+    (content.kind === 'memory' && tab.kind === 'memory') ||
     (content.kind === 'changes' && tab.kind === 'changes') ||
     ('path' in content && tab.kind === content.kind && pathKey(tab.path) === pathKey(content.path)))
   if (existing) return { ...state, active: existing.id }
@@ -416,7 +419,7 @@ function StartPage({ project, open }: { project: Project | null; open: (content:
   }
   const shortcuts: TabContent[] = [{ kind: 'web', url: 'about:blank' }]
   if (project) shortcuts.push({ kind: 'files', path: '' })
-  shortcuts.push({ kind: 'changes' })
+  shortcuts.push({ kind: 'changes' },{kind:'memory'})
   return <div className={styles.start}>
     <form onSubmit={submit}>
       <AppIcon name="search" size={17} />
@@ -579,6 +582,7 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
       </>}
       {tab.kind === 'web' && <PreviewBrowser initialUrl={tab.url} name="网页"
         onTitle={title => dispatch({ type: 'title', id: tab.id, title })} />}
+      {tab.kind==='memory' && <div className={styles.page}><MemoryEditor key={project?.id} project={project} messages={messages}/></div>}
       {tab.kind === 'changes' && <div>
         {!changes.length && <p className={styles.muted}>本次对话还没有文件变更。</p>}
         {changes.map(m => <section key={m.id}>

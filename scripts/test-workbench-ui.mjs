@@ -521,6 +521,14 @@ async function check(url, output, automationOnly) {
   await settle()
   assert.ok(await js('!!document.querySelector("webview")'))
   await click('新建标签页')
+  await click('记忆')
+  await settle()
+  assert.ok(await js('document.body.innerText.includes("明确偏好")'))
+  await click('保存设置')
+  await settle()
+  assert.ok(await js('document.body.innerText.includes("下次提问生效")'))
+  await click('关闭标签页 记忆')
+  await click('新建标签页')
   await click('文件变更')
   await click('关闭标签页 文件变更')
   assert.equal(await js('document.querySelectorAll("aside [role=tab]").length'), 1)
@@ -969,6 +977,7 @@ try {
     let generationAttempts = 0
     window.savedSkills = []
     window.electronAPI = {
+      memory:{get:async()=>({personal:{text:'',enabled:false},project:{text:'',enabled:false},kbIds:[]}),save:async(_,value)=>value},
       projects: {
         directory:async()=>['underwater.html','README.md'].map(name=>({name,path:name})),
         read:async(_,path)=>({content:path==='README.md' ? window.readme : '<h2>示例</h2>'}),

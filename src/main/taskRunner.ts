@@ -767,7 +767,8 @@ async function saveWorkflow(task: Task, state: WorkflowState): Promise<void> {
   task.spec = taskSpec(task);
   updateCheckpoint(task, { node: state.phase, round: state.round, toolCallCount: state.calls, canResume: !state.pending?.mutating });
   saveTasks();
-  await flushTaskWrites();
+  try { await flushTaskWrites(); }
+  catch { throw new WorkflowBlockedError('未能保存执行检查点，请修复存储后继续。','CHECKPOINT_WRITE'); }
   taskSignal(task);
   pushUpdate(task);
 }

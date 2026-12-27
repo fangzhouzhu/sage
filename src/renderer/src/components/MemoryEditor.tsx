@@ -1,10 +1,10 @@
-import { PrimaryButton, FormTextarea } from './FormField'
+import { FormButton, PrimaryButton, FormTextarea } from './FormField'
 import React, { useEffect, useState } from 'react'
-import type { MemorySettings } from '../../../shared/memory'
+import { propose,type MemorySettings } from '../../../shared/memory'
 import type { KnowledgeBase, Project } from '../../../preload'
 import styles from './Workbench.module.css'
 
-export default function MemoryEditor({ project }: { project: Project | null }) {
+export default function MemoryEditor({ project,messages }: { project: Project | null;messages:{role:string;id:string;content:string}[] }) {
   const [draft, setDraft] = useState<MemorySettings>()
   const [bases, setBases] = useState<KnowledgeBase[]>([])
   const [status, setStatus] = useState('')
@@ -23,9 +23,25 @@ export default function MemoryEditor({ project }: { project: Project | null }) {
     {(['personal', 'project'] as const).map(key => {
       if (key === 'project' && !project) return null
       const value = draft[key]
+      const proposed=!!project===(key==='project')&&!value.noSuggestions?propose(messages,!!project):undefined
+      const fact=value.fact
+      const change=(patch:Partial<typeof value>)=>update({[key]:{...value,...patch}})
       const name = key === 'personal' ? '个人偏好 · 所有对话' : '项目约定 · ' + project?.name
       return <section className={styles.card} key={key}>
         <label className={styles.row}><input type="checkbox" checked={value.enabled} onChange={e => update({ [key]: { ...value, enabled: e.target.checked } })} />{name}</label>
+        <label className={styles.row}><input type="checkbox" checked={!value.noSuggestions} onChange={e=>change({noSuggestions:!e.target.checked})}/>从本次会话的明确偏好或项目决定建议记忆</label>
+        {fact&&<div>
+          <p>{fact.text}</p>
+          <p className={styles.muted}>用户明确表达 · {new Date(fact.at).toLocaleDateString()} · {fact.expires<=Date.now()?'已过期':new Date(fact.expires).toLocaleDateString()+' 到期'}</p>
+          <FormButton onClick={()=>change({fact:undefined,text:[value.text,fact.text].filter(Boolean).join('\n')})} disabled={value.text.length+fact.text.length>=4000}>转为手工修正</FormButton>
+          <FormButton onClick={()=>change({fact:undefined,noSuggestions:true})}>删除并暂停建议</FormButton>
+        </div>}
+        {proposed&&proposed.text!==fact?.text&&<div>
+          <p>待确认 · {proposed.text}</p>
+          <p className={styles.muted}>当前对话 · {new Date(proposed.at).toLocaleString()} · 明确表达 · 有效期 90 天。{fact?'与原记录不同，确认将替换旧候选。':''}保存设置后生效。</p>
+          <FormButton onClick={()=>change({fact:proposed,enabled:true})}>{fact?'确认替换':'确认并启用'}</FormButton>
+          <FormButton onClick={()=>change({noSuggestions:true})}>忽略并暂停建议</FormButton>
+        </div>}
         <FormTextarea aria-label={name} maxLength={4000} value={value.text}
           placeholder={key === 'personal' ? '例如，使用中文，先给结论。' : '记录构建命令、项目规范和已验证的解决方法。'}
           onChange={e => update({ [key]: { ...value, text: e.target.value } })} />

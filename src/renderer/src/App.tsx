@@ -12,7 +12,8 @@ import { createModelSettingsAutoSave, type ModelSaveState } from './modelSetting
 import ApprovalSettings from './components/ApprovalSettings'
 import AppearanceSettings from './components/AppearanceSettings'
 import { enabledProfileModels, type ThinkingLevel } from '../../shared/modelAvailability'
-﻿import React, { useState, useEffect, useCallback, useRef } from 'react'
+﻿import {markAuthored} from '../../shared/memory'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import Sidebar from './components/Sidebar'
 import ConversationSearch from './components/ConversationSearch'
 import AppIcon from './components/AppIcon'
@@ -1852,6 +1853,9 @@ const App: React.FC = () => {
         const taskStartedAt = Date.now()
         try {
           await persistConversation({ ...targetConv, title: newTitle, messages: [...targetConv.messages, userMsg] })
+        if (!attachments.length && !documentAttachments.length && !skillId &&
+            (targetConv.modelSelection??defaultConversationModel(modelConfig))?.provider==='ollama')
+          markAuthored(userMsg.id)
           const taskId = await window.electronAPI.task.create(text, targetConv.agentProfileId, 'chat', convId)
           const task = (await window.electronAPI.task.get(taskId)) ?? createPendingTaskSnapshot(taskId, text)
           setActiveTaskId(taskId)

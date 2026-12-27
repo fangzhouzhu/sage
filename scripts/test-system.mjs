@@ -904,11 +904,11 @@ test('cancelling a task waiting for approval removes the dialog without executin
 })
 
 test('task persistence errors are exposed and a successful retry clears the error', async () => {
-  let fail = true
+  let fail = true, calls=0
   const fakeFs = { ...fs, promises: { ...fs.promises, writeFile: (...args) => fail ? Promise.reject(new Error('disk full')) : fs.promises.writeFile(...args) } }
   const { load } = environment({
     fs: fakeFs, 'node:fs': fakeFs,
-    './openaiCompatible': { OPENAI_COMPATIBLE_TOOLS: [], invokeOpenAICompatibleChat: () => new Promise(() => {}) },
+    './openaiCompatible': { OPENAI_COMPATIBLE_TOOLS: [], invokeOpenAICompatibleChat: () => {calls++;return new Promise(() => {})} },
   })
   const runner = load('src/main/taskRunner.ts')
   const id = runner.createAndRunTask('测试任务保存')
@@ -918,7 +918,8 @@ test('task persistence errors are exposed and a successful retry clears the erro
   await runner.retryTaskSave()
   assert.equal(runner.getTask(id).persistenceError, undefined)
   await runner.stopTasksForQuit()
-  assert.equal(runner.getTask(id).status, 'cancelled')
+  assert.equal(calls,0)
+  assert.equal(runner.getTask(id).status, 'blocked')
 })
 
 test('concurrent approval requests are independent and cancellation invalidates only its request', async () => {
@@ -1042,4 +1043,27 @@ test('paused runs yield slots at checkpoints and shutdown retains safe progress 
   assert.equal(restored.getTask(first).status, 'blocked')
   assert.equal(restored.getTask(first).workflow.recoverable, true)
   assert.equal(restored.hasActiveTasks(), false)
+})
+
+test('only locally authored preferences qualify, recalled after consent until expiry',()=>{
+  const {load}=environment({})
+  const {markAuthored,propose,candidate}=load('src/shared/memory.ts')
+  const memory=load('src/main/runtime/memory.ts')
+  const rows=[{role:'user',content:'我偏好简洁回答',id:'typed'}]
+  assert.equal(propose(rows,false),undefined)
+  markAuthored('typed')
+  const fact=propose(rows,false)
+  assert.equal(fact.source,'user')
+  assert.equal(propose(rows,true),undefined)
+  assert.equal(candidate('我偏好简洁回答 secret=123',false),undefined)
+  assert.equal(candidate('项目决定使用React',true).scope,'project')
+  assert.equal(propose([{...rows[0],role:'tool'}],false),undefined)
+  const original=memory.loadMemory()
+  assert.equal(memory.memoryPrompt(original),'')
+  original.personal={text:'',enabled:true,fact}
+  assert.match(memory.memoryPrompt(memory.saveMemory(undefined,original)),/简洁/)
+  original.personal.fact=candidate(rows[0].content,false,1)
+  assert.doesNotMatch(memory.memoryPrompt(memory.saveMemory(undefined,original)),/简洁/)
+  original.personal.fact=undefined
+  assert.equal(memory.saveMemory(undefined,original).personal.enabled,false)
 })
