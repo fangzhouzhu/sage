@@ -351,7 +351,7 @@ export function FilePreview({ path, project, back, request, version: liveVersion
 }
 
 type TabContent =
-  | { kind: 'home' | 'changes' | 'memory' }
+  | { kind: 'home' | 'changes' | 'memory' | 'chat' }
   | { kind: 'files' | 'preview'; path: string }
   | { kind: 'interactive'; surface: Surface }
   | { kind: 'web'; url: string; title?: string }
@@ -359,6 +359,7 @@ type TabContent =
 const tabInfo = {
   interactive: ['交互视图', 'activity'],
   home: ['新标签页', 'plus'],
+  chat: ['侧边聊天', 'chatPlus'],
   memory: ['记忆', 'document'],
   changes: ['文件变更', 'code'],
   files: ['项目文件', 'folder'],
@@ -390,6 +391,7 @@ function updateTabs(state: WorkspaceState, action: TabAction): WorkspaceState {
   const existing = tabs.find(tab =>
     (content.kind === 'interactive' && tab.kind === 'interactive' && content.surface.messageId === tab.surface.messageId &&
       content.surface.key === tab.surface.key && content.surface.code === tab.surface.code) ||
+    (content.kind === 'chat' && tab.kind === 'chat') ||
     (content.kind === 'memory' && tab.kind === 'memory') ||
     (content.kind === 'changes' && tab.kind === 'changes') ||
     ('path' in content && tab.kind === content.kind && pathKey(tab.path) === pathKey(content.path)))
@@ -402,7 +404,7 @@ function updateTabs(state: WorkspaceState, action: TabAction): WorkspaceState {
   }
 }
 
-function StartPage({ project, open }: { project: Project | null; open: (content: TabContent) => void }) {
+function StartPage({ project, open, onChat }: { onChat?: () => void; project: Project | null; open: (content: TabContent) => void }) {
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   function submit(event: React.FormEvent) {
@@ -418,6 +420,7 @@ function StartPage({ project, open }: { project: Project | null; open: (content:
     }
   }
   const shortcuts: TabContent[] = [{ kind: 'web', url: 'about:blank' }]
+  if (onChat) shortcuts.unshift({ kind: 'chat' })
   if (project) shortcuts.push({ kind: 'files', path: '' })
   shortcuts.push({ kind: 'changes' },{kind:'memory'})
   return <div className={styles.start}>
@@ -430,7 +433,7 @@ function StartPage({ project, open }: { project: Project | null; open: (content:
     {error && <p role="alert" className={styles.error}>{error}</p>}
     <h3>打开</h3>
     <div className={styles.shortcuts}>
-      {shortcuts.map(item => <button key={item.kind} onClick={() => open(item)}>
+      {shortcuts.map(item => <button type="button" key={item.kind} onClick={item.kind === 'chat' ? onChat : () => open(item)}>
         <AppIcon name={tabInfo[item.kind][1]} size={18} />
         {tabInfo[item.kind][0]}
       </button>)}
@@ -438,7 +441,15 @@ function StartPage({ project, open }: { project: Project | null; open: (content:
   </div>
 }
 
-export default function Workbench({ project, messages, busy, onClose, preview, earlier, uiRequest }: {
+export default function Workbench({ project, messages, busy, onClose, preview, earlier, uiRequest, sideChat }: {
+  sideChat?: {
+    request?: number
+    content: (close: () => void) => React.ReactNode
+    start: () => void
+    close: () => void
+    promote?: () => void
+    onVisible: (visible: boolean) => void
+  }
   project: Project | null; messages: Message[]; busy: boolean; onClose: () => void
   uiRequest?: UIRequest | null
   earlier?: () => Promise<CodeChange[]>
@@ -479,8 +490,24 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
   const [{ tabs, active }, dispatch] = useReducer(updateTabs, {
     tabs: [{ kind: 'home', id: 0 }], active: 0, next: 1,
   })
+  const chatRequest = sideChat?.request
+  React.useLayoutEffect(() => {
+    if (chatRequest !== undefined) dispatch({ type: 'open', content: { kind: 'chat' } })
+  }, [chatRequest])
   const [maximized, setMaximized] = useState(false)
   const current = tabs.find(tab => tab.id === active)
+  const showingChat = current?.kind === 'chat'
+  const reportChat = sideChat?.onVisible
+  useEffect(() => {
+    if (!showingChat || !reportChat) return
+    reportChat(true)
+    return () => reportChat(false)
+  }, [showingChat, reportChat])
+  useEffect(() => {
+    if (chatRequest !== undefined) return
+    const chat = tabs.find(tab => tab.kind === 'chat')
+    if (chat) dispatch({ type: 'close', id: chat.id })
+  }, [chatRequest, tabs])
   useEffect(() => {
     if (current?.kind !== 'preview' && current?.kind !== 'interactive') { setMaximized(false); return }
     const escape = (event: KeyboardEvent) => {
@@ -508,6 +535,12 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
   }, [current, active, maximized, tabs.length, onClose])
   const strip = useRef<HTMLDivElement>(null)
   const tabId = useId()
+  const closeTab = (tab: WorkspaceTab) => {
+    if (tab.kind === 'chat') sideChat?.close()
+    if (tabs.length === 1 && (tab.kind === 'preview' || tab.kind === 'interactive')) return onClose()
+    dispatch({ type: 'close', id: tab.id })
+    requestAnimationFrame(() => strip.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
+  }
   const open = (content: TabContent) => dispatch({ type: 'open', content })
   useEffect(() => {
     if (uiRequest && 'url' in uiRequest) dispatch({ type: 'open', content: { kind: 'web', url: uiRequest.url } })
@@ -521,7 +554,7 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
     strip.current?.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active])
 
-  return <aside className={styles.panel} data-maximized={maximized} aria-label="对话工作区">
+  return <aside className={styles.panel} data-maximized={maximized} data-chat={showingChat} aria-label="对话工作区">
     <PanelResize side="right" label="调整工作区宽度" min={320} max={1000} initial={720} />
     <header className={styles.browserTabs}>
       <div ref={strip} className={styles.strip} role="tablist" aria-label="工作区标签页"
@@ -550,21 +583,22 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
               <AppIcon name={icon} size={15} /><span>{title}</span>
             </button>
             <button className={styles.browserTabClose} aria-label={'关闭标签页 ' + title}
-              onClick={() => {
-                if (tabs.length === 1 && (tab.kind === 'preview' || tab.kind === 'interactive')) return onClose()
-                dispatch({ type: 'close', id: tab.id })
-                requestAnimationFrame(() => strip.current?.querySelector<HTMLButtonElement>('[aria-selected=true]')?.focus())
-              }}><AppIcon name="close" size={13} /></button>
+              onClick={() => closeTab(tab)}><AppIcon name="close" size={13} /></button>
           </div>
         })}
       </div>
       <Action icon="plus" label="新建标签页" className={styles.browserNewTab} onClick={() => open({ kind: 'home' })} />
+      {showingChat && sideChat?.promote && <Action icon="openExternal" label="在主窗口打开对话" onClick={sideChat.promote} />}
       <Action icon="sidebar" label="收起工作区" className={styles.workspaceToggle} aria-expanded={true} data-close-workbench onClick={onClose} />
     </header>
     {loadingPast && <span role="status" className={styles.muted}>正在加载更早版本…</span>}
     {pastError && <OperationError error={pastError} retry={loadEarlier} />}
-    {tabs.map(tab => <div key={tab.id} role="tabpanel" id={tabId + '-panel-' + tab.id} aria-labelledby={tabId + '-tab-' + tab.id} hidden={tab.id !== active} className={styles.body}>
-      {tab.kind === 'home' && <StartPage project={project} open={open} />}
+    {tabs.map(tab => <div key={tab.id} role="tabpanel" id={tabId + '-panel-' + tab.id} aria-labelledby={tabId + '-tab-' + tab.id} hidden={tab.id !== active} className={tab.kind === 'chat' ? styles.chatBody : styles.body}>
+      {tab.kind === 'home' && <StartPage project={project} open={open} onChat={sideChat?.start} />}
+      {tab.kind === 'chat' && sideChat?.content(() => {
+        if (tabs.length > 1) closeTab(tab)
+        else onClose()
+      })}
       {tab.kind === 'files' && project && <ProjectFiles project={project} initial={tab.path} />}
       {tab.kind === 'preview' && <FileArtifactView path={tab.path} close={onClose}>{path => <FilePreview path={path}
         request={preview && pathKey(preview.filePath) === pathKey(tab.path) ? preview : undefined}

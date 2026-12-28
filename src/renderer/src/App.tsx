@@ -509,6 +509,13 @@ const App: React.FC = () => {
     composerDraft.update(draft => ({ ...draft, imageAttachments: [...draft.imageAttachments, ...copies] }))
   }, [composerDraft])
   const [pendingProjectId, setPendingProjectId] = useState<string | null>(null)
+  // Unsaved chats have no conversation ID yet. Keep their workspace scoped to the selected context.
+  const workspaceKey = activeId ?? JSON.stringify([pendingProjectId, pendingKnowledgeBaseId])
+  const [openWorkspaces, setOpenWorkspaces] = useState<Record<string, boolean>>({})
+  const workbenchOpen = Boolean(openWorkspaces[workspaceKey])
+  const setWorkbenchOpen = useCallback((open: boolean) => {
+    setOpenWorkspaces(prev => ({ ...prev, [workspaceKey]: open }))
+  }, [workspaceKey])
   const [projectError, setProjectError] = useState('')
   useEffect(() => { window.electronAPI.projects.list().then(setProjects).catch(e => setProjectError(String(e))) }, [])
   const [activeKbId, setActiveKbId] = useState<string | null>(null)
@@ -965,6 +972,7 @@ const App: React.FC = () => {
       setConversationSaveErrors(prev => { const next = { ...prev }; delete next[id]; return next })
       unreadConversationIdsRef.current.delete(id)
       setUnreadConversationIds((prev) => prev.filter((v) => v !== id))
+      setOpenWorkspaces(prev => { const next = { ...prev }; delete next[id]; return next })
       setSideSessions(prev => Object.fromEntries(Object.entries(prev).filter(([parent, side]) =>
         parent !== id && side.id !== id)))
       setConversations((prev) => prev.filter((c) => c.id !== id))
@@ -1837,6 +1845,16 @@ const App: React.FC = () => {
       if (!convId) {
         const conv = { ...createConversation(null), modelSelection: pendingModel ?? defaultConversationModel(modelConfig), projectId: pendingProjectId, knowledgeBaseId: pendingKnowledgeBaseId }
         targetConv = conv
+        // Keep an existing side conversation attached when the main draft gets its ID.
+        setSideSessions(prev => {
+          if (!prev[workspaceKey]) return prev
+          const { [workspaceKey]: session, ...rest } = prev
+          return { ...rest, [conv.id]: session }
+        })
+        setOpenWorkspaces(prev => {
+          const { [workspaceKey]: open, ...rest } = prev
+          return open ? { ...rest, [conv.id]: true } : rest
+        })
         setConversations((prev) => [conv, ...prev])
         setPendingModel(undefined)
         setActiveId(conv.id)
@@ -2123,7 +2141,7 @@ const App: React.FC = () => {
         })
       }
     },
-    [pendingModel, modelConfig, keepDocuments, resetAttachments, agents, buildKnowledgeOptions, isRagProcessing, activeId, conversations, ragContextId, pendingProjectId, pendingKnowledgeBaseId, persistConversation, summarizeTitle, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, isConversationLoading, markConversationLoading, clearConversationLoading]
+    [workspaceKey, pendingModel, modelConfig, keepDocuments, resetAttachments, agents, buildKnowledgeOptions, isRagProcessing, activeId, conversations, ragContextId, pendingProjectId, pendingKnowledgeBaseId, persistConversation, summarizeTitle, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, isConversationLoading, markConversationLoading, clearConversationLoading]
   )
 
   const selectProject = async (id: string | null) => {
@@ -2143,16 +2161,6 @@ const App: React.FC = () => {
     return () => document.removeEventListener('keydown', shortcut)
   }, [])
 
-  // 工作区开合状态按会话独立记忆：曾打开的会话切回时保持打开，其余默认关闭
-  const [workbenchOpen, setWorkbenchOpenState] = useState(false)
-  const workbenchOpenByConv = useRef<Record<string, boolean>>({})
-  useEffect(() => {
-    setWorkbenchOpenState(activeId ? Boolean(workbenchOpenByConv.current[activeId]) : false)
-  }, [activeId])
-  const setWorkbenchOpen = useCallback((open: boolean) => {
-    setWorkbenchOpenState(open)
-    if (activeId) workbenchOpenByConv.current[activeId] = open
-  }, [activeId])
   const [previewTarget, setPreviewTarget] = useState<{ conversationId: typeof activeId; filePath: string; source?: boolean; requestId: number } | null>(null)
   useEffect(() => setPreviewTarget(null), [activeId])
   const [uiRequest, setUIRequest] = useState<({ conversationId: typeof activeId } & UIRequest) | null>(null)
@@ -2187,10 +2195,10 @@ const App: React.FC = () => {
     setWorkbenchOpen(true)
     setPreviewTarget({ conversationId: activeId, filePath: change.filePath, source: change.source, requestId: Date.now() })
   }
-  const side = activeId ? sideSessions[activeId] : undefined
+  const side = sideSessions[workspaceKey]
   const sideConversation = side?.id ? conversations.find(c => c.id === side.id) : undefined
-  const sideVisible = side?.open && !workbenchOpen
-  const visibleId = currentView === 'chat' && sideVisible ? side.id : undefined
+  const [chatTabActive, setChatTabActive] = useState(false)
+  const visibleId = currentView === 'chat' && chatTabActive && workbenchOpen ? side?.id : undefined
   useEffect(() => {
     visibleSideId.current = visibleId
     if (visibleId && unreadConversationIdsRef.current.delete(visibleId)) {
@@ -2198,18 +2206,20 @@ const App: React.FC = () => {
     }
   }, [visibleId])
   const updateSide = (session: SideSession) => {
-    if (activeId) setSideSessions(prev => ({ ...prev, [activeId]: session }))
+    setSideSessions(prev => ({ ...prev, [workspaceKey]: session }))
   }
-  const openSide = (quote?: string) => {
+  const openSide = (quote?: string, resume = false) => {
     // A fresh selection starts a new thread after closing a sent chat, unless a draft is pending.
     const draft = side?.store.getSnapshot()
-    const startNew = quote && side?.id && !side.open && !draft?.input && !draft?.quotes?.length &&
+    const startNew = !resume && side?.id && !side.open && !draft?.input && !draft?.quotes?.length &&
       !draft?.imageAttachments.length && !draft?.selectedSkills.length
     const session = !side || startNew ? { store: createComposerDraft(), focus: 0 } : side
     if (quote) session.store.update(draft => ({
       ...draft, quotes: [...(draft.quotes ?? []), quote],
     }))
-    setWorkbenchOpen(false)
+    setPreviewTarget(null)
+    setUIRequest(null)
+    setWorkbenchOpen(true)
     updateSide({ ...session, open: true, focus: session.focus + 1 })
   }
   const sideModel = sideConversation?.modelSelection ?? side?.model ?? selectedModel
@@ -2221,12 +2231,12 @@ const App: React.FC = () => {
     void persistConversation(updated, true).catch(() => {})
   }
   const sendSide = (text: string, images: ImageAttachment[], documents: RagFileMeta[], skillId?: string) => {
-    if (!activeConversation || !side || isConversationLoading(side.id)) return
+    if (!side || isConversationLoading(side.id)) return
     const target = sideConversation ?? {
-      ...createConversation(activeConversation.agentProfileId),
-      modelSelection: sideModel,
-      projectId: activeConversation.projectId,
-      knowledgeBaseId: activeConversation.knowledgeBaseId,
+      ...createConversation(activeConversation?.agentProfileId ?? null),
+      modelSelection: sideModel ?? defaultConversationModel(modelConfig),
+      projectId: activeProjectId,
+      knowledgeBaseId: activeConversation ? activeConversation.knowledgeBaseId : pendingKnowledgeBaseId,
     }
     if (!sideConversation) {
       setConversations(prev => [target, ...prev])
@@ -2253,7 +2263,7 @@ const App: React.FC = () => {
     onUpdateModelThinking: handleInlineUpdateModelThinking,
   })
   const workspaceToggle = !workbenchOpen && <>
-    {side && !sideVisible && <Action icon="chat" label="重新打开侧边聊天" onClick={() => openSide()} />}
+    {side && <Action icon="chat" label="重新打开侧边聊天" onClick={() => openSide(undefined, true)} />}
     <Action icon="sidebar" label="展开工作区" className={desk.workspaceToggle} data-open-workbench
       aria-expanded={false} onClick={() => {
         setWorkbenchOpen(true)
@@ -2695,19 +2705,22 @@ const App: React.FC = () => {
             <div className={desk.chat}>
               {activeProject ? <ProjectWorkbench key={activeProject.id} project={activeProject} conversation={activeConversation} action={workspaceToggle}>{chatContent}</ProjectWorkbench> : chatContent}
             </div>
-            {sideVisible && <SideChat key={activeId} session={side} conversation={sideConversation}
-              busy={isConversationLoading(side.id)}
-              onQuote={quoteSelection}
-              composer={{ ...composerOptions(sideModel, chooseSideModel), onSend: sendSide }}
-              onOpen={() => { if (side.id) handleSelect(side.id) }}
-              onClose={() => {
-                updateSide({ ...side, open: false })
-                requestAnimationFrame(() => composerRef.current?.focus())
-              }}>
-              {side.id && <ApprovalAction inbox={approvals} conversationId={side.id} />}
-            </SideChat>}
             {workbenchOpen && <Workbench
-              key={JSON.stringify([activeId, activeProject?.root])}
+              key={JSON.stringify([workspaceKey, activeProject?.root])}
+              sideChat={{
+                request: side?.open ? side.focus : undefined,
+                start: () => openSide(),
+                close: () => { if (side) updateSide({ ...side, open: false }) },
+                promote: sideConversation ? () => handleSelect(sideConversation.id) : undefined,
+                onVisible: setChatTabActive,
+                content: close => side && <SideChat session={side} conversation={sideConversation}
+                  busy={isConversationLoading(side.id)}
+                  onQuote={quoteSelection}
+                  composer={{ ...composerOptions(sideModel, chooseSideModel), onSend: sendSide }}
+                  onClose={close}>
+                  {side.id && <ApprovalAction inbox={approvals} conversationId={side.id} />}
+                </SideChat>,
+              }}
               project={activeProject}
               messages={activeConversation?.messages ?? []}
               earlier={activeConversation?.historyBefore ? async () =>
@@ -2717,10 +2730,12 @@ const App: React.FC = () => {
                 setPreviewTarget(null)
                 setUIRequest(null)
                 setWorkbenchOpen(false)
+                if (side?.open) updateSide({ ...side, open: false })
                 requestAnimationFrame(() => {
                   const trigger = previewTrigger.current
                   previewTrigger.current = null
-                  if (trigger?.isConnected && trigger.offsetWidth) trigger.focus()
+                  if (chatTabActive) composerRef.current?.focus()
+                  else if (trigger?.isConnected && trigger.offsetWidth) trigger.focus()
                   else workspace.current?.querySelector<HTMLButtonElement>('[data-open-workbench]')?.focus()
                 })
               }}

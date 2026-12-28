@@ -8,7 +8,7 @@ import { DraftAction } from './MessageBlocks'
 import MessageBubble from './MessageBubble'
 import { UIHost } from './OpenUISurface'
 import { Action } from './Workbench'
-import desk from './Workbench.module.css'
+import AppIcon from './AppIcon'
 import styles from './SideChat.module.css'
 
 export interface SideSession {
@@ -19,7 +19,7 @@ export interface SideSession {
   focus: number
 }
 
-export default function SideChat({ session, conversation, busy, composer, onQuote, onClose, onOpen, children }: {
+export default function SideChat({ session, conversation, busy, composer, onQuote, onClose, children }: {
   session: SideSession
   conversation?: Conversation
   busy: boolean
@@ -28,7 +28,6 @@ export default function SideChat({ session, conversation, busy, composer, onQuot
     'onApplyOnlineProfile' | 'onUpdateModelThinking'>
   onQuote: (quote: string, side: boolean) => void
   onClose: () => void
-  onOpen: () => void
   children?: React.ReactNode
 }) {
   const { store } = session
@@ -45,26 +44,30 @@ export default function SideChat({ session, conversation, busy, composer, onQuot
   useLayoutEffect(() => {
     const node = field.current
     if (!node) return
-    node.focus()
-    node.setSelectionRange(node.value.length, node.value.length)
-    node.scrollTop = node.scrollHeight
+    // The workbench may still be revealing an existing hidden tab in this commit.
+    queueMicrotask(() => {
+      if (!node.isConnected || !node.offsetWidth) return
+      node.focus()
+      node.setSelectionRange(node.value.length, node.value.length)
+      node.scrollTop = node.scrollHeight
+    })
   }, [session.focus])
 
   return <aside className={styles.side} aria-label="侧边聊天" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing &&
         event.currentTarget.contains(event.target as Node) && !event.currentTarget.querySelector('[aria-expanded="true"]')) onClose()
   }}>
-    <header className={desk.toolbar}>
-      <strong>侧边聊天</strong>
-      {conversation && <Action icon="openExternal" label="在主窗口打开对话" onClick={onOpen} />}
-      <Action icon="close" label="关闭侧边聊天" onClick={onClose} />
-    </header>
     <SelectionActions scroll={history} onQuote={onQuote} />
     <div ref={history} tabIndex={-1} className={styles.history} role="log" aria-label="侧边聊天消息"
       onScroll={event => {
         const element = event.currentTarget
         follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40
       }}>
+      {!messages?.length && <div className={styles.empty}>
+        <AppIcon name="chatPlus" size={28} aria-hidden="true" />
+        <h2>侧边聊天</h2>
+        <p>这里继续提问，不会打断主聊天</p>
+      </div>}
       <UIHost.Provider value={null}>
         <DraftAction.Provider value={null}>
           {messages?.map(message => <MessageBubble key={message.id} readOnly message={message}

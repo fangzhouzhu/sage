@@ -63,6 +63,19 @@ async function verify(url, output) {
       getSelection().setBaseAndExtent(node, 0, node, 4) })()`)
     await wait()
   }
+  const click = async label => {
+    await js(`document.querySelector('[aria-label="${label}"]').click()`)
+    await wait()
+  }
+  const launchChat = async () => {
+    const shortcut = 'document.querySelector("[role=tabpanel]:not([hidden]) h3 + div button")'
+    assert.equal(await js(shortcut + '.textContent'), '侧边聊天')
+    await js(shortcut + '.focus()')
+    await key('Enter', 13)
+    assert.equal(await js('document.activeElement === ' + side), true)
+    assert.equal(await js('document.querySelector("[role=tab][aria-selected=true]").textContent'), '侧边聊天')
+  }
+  const capture = async file => require('node:fs').writeFileSync(require('node:path').join(output, file + '.png'), (await win.webContents.capturePage()).toPNG())
   const main = 'document.querySelector("[aria-label=消息输入框]")'
   const side = 'document.querySelector("[aria-label=侧边聊天输入框]")'
   const draftQuote = 'document.querySelector("[aria-label=侧边聊天] [aria-label=待发送引用] summary")'
@@ -76,6 +89,24 @@ async function verify(url, output) {
     for (let i = 0; i < 80 && !await js('!!document.querySelector(".markdown-body p")'); i++) await wait()
     await js(`import('/src/renderer/src/appearance.ts').then(module => { module.updateAppearance({theme: "${theme}"}) })`)
     assert.equal(await js('document.documentElement.dataset.theme'), theme)
+    await click('展开工作区')
+    await capture(theme + '-home')
+    await launchChat()
+    assert.ok(await js('document.body.innerText.includes("这里继续提问，不会打断主聊天")'))
+    assert.equal(await js(side + '.value'), '')
+    assert.equal(await js('!!' + draftQuote), false)
+    assert.equal(await js('saved.length'), 0)
+    await capture(theme + '-empty')
+    await win.webContents.insertText('切换标签保留草稿')
+    await click('新建标签页')
+    await launchChat()
+    assert.equal(await js(side + '.value'), '切换标签保留草稿')
+    assert.equal(await js('document.querySelectorAll("[role=tab][title=侧边聊天]").length'), 1)
+    await js(side + '.select()')
+    await key('Backspace', 8)
+    await click('关闭标签页 侧边聊天')
+    assert.equal(await js('document.activeElement.textContent'), '新标签页')
+    await click('收起工作区')
     await select('[data-chat-text]')
     await key('Escape', 27)
     assert.equal(await js('!!' + menu), false)
@@ -175,6 +206,22 @@ async function verify(url, output) {
     assert.ok(await js('!!document.querySelector("[aria-label=发送侧边消息]")'))
     await js("emit('Done',{conversationId:'main'})")
     await wait()
+    await click('收起工作区')
+    await click('新对话')
+    await click('展开工作区')
+    await launchChat()
+    await win.webContents.insertText('独立的问题')
+    await key('Enter', 13)
+    assert.equal(await js('sent[4].text'), '独立的问题')
+    assert.deepEqual(await js('sent[4].history'), [])
+    assert.equal(await js('window.active'), null)
+    await js("emit('Done',{conversationId:sent[4].id})")
+    await wait()
+    await js(main + '.focus()')
+    await win.webContents.insertText('开始主聊天')
+    await key('Enter', 13)
+    assert.notEqual(await js('sent[5].id'), await js('sent[4].id'))
+    assert.ok(await js('document.querySelector("[aria-label=侧边聊天消息]").innerText.includes("独立的问题")'))
   }
   assert.deepEqual(errors, [])
   console.log('Side chat UI checks passed', output)

@@ -16,7 +16,8 @@
 .page .card > p + .row { margin-top:12px; }
 .page h1 { font-size:var(--ui-page-title-size); font-weight:var(--ui-page-title-weight); margin-bottom:16px; color:var(--ui-color-primary); }
 .body { padding:16px; display:flex; flex-direction:column; gap:14px; overflow:auto; min-height:0; flex:1; }
-.body[hidden] { display:none; }
+.chatBody { display:flex; flex:1; min-height:0; }
+.body[hidden], .chatBody[hidden] { display:none; }
 .body:has(.browser) { overflow:hidden; padding:0; }
 .body > .row { flex:none; padding-inline:6px; }
 .body > .image { align-self:flex-start; }
@@ -77,6 +78,14 @@
 .browserError { position:absolute; top:12px; left:12px; right:12px; margin:0; padding:8px 12px; border-radius:6px; color:var(--ui-color-danger); background:var(--ui-surface-card); box-shadow:var(--ui-shadow-md); }
 .image { max-width:100%; border:1px solid var(--ui-border); border-radius:8px; background:var(--ui-surface-card-soft); }
 .body progress { display:block; width:100%; height:6px; accent-color:var(--ui-color-accent); margin-block:10px; }
+.panel[data-chat=true] { width: min(var(--panel-width, 50%), max(50%, 100% - 500px)); }
+@container (min-width: 641px) and (max-width: 850px) {
+  .chat:has(+ .panel[data-chat=true]) { display:flex; }
+  .panel[data-chat=true] { border-left:1px solid var(--ui-border); width:50%; }
+}
+@container (max-width: 640px) {
+  .panel[data-chat=true] { width:100%; }
+}
 @container (max-width: 850px) {
   .chat:has(+ .panel), .panel .resize { display:none; }
   .panel { width:100%; border-left:0; }
