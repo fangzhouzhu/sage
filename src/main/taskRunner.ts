@@ -124,7 +124,7 @@ let taskWrites: Promise<void> = Promise.resolve();
 let taskWriteRequested = false;
 let taskWriteActive = false;
 const activeRuns = new Map<string, AbortController>();
-const taskScheduler = createTaskScheduler(2);
+const taskScheduler = createTaskScheduler();
 
 function saveTasks(): void {
   if (taskStoreError) throw taskStoreError;

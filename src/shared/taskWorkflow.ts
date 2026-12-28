@@ -1,3 +1,5 @@
+export const TASK_CONCURRENCY_LIMIT = 4
+
 export const TASK_PHASES = [
   { id: 'planning', label: '理解与规划' },
   { id: 'working', label: '执行与取证' },

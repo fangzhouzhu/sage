@@ -1,5 +1,7 @@
+import { TASK_CONCURRENCY_LIMIT } from '../../shared/taskWorkflow';
+
 /** Desktop tasks share a bounded pool; cancellation also removes queued work. */
-export function createTaskScheduler(limit = 2) {
+export function createTaskScheduler(limit = TASK_CONCURRENCY_LIMIT) {
   let running = 0;
   const queue: Array<() => void> = [];
   return {

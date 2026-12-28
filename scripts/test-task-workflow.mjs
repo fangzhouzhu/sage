@@ -165,9 +165,11 @@ test('Chinese web search extracts direct sources before considering fallback pro
 
 test('bounded scheduling queues excess tasks and cancellation releases queued work safely', async () => {
   const { createTaskScheduler } = load('src/main/runtime/taskScheduler.ts');
-  const scheduler = createTaskScheduler(2);
+  const scheduler = createTaskScheduler();
   const releaseA = await scheduler.acquire(new AbortController().signal);
   const releaseB = await scheduler.acquire(new AbortController().signal);
+  const releaseC = await scheduler.acquire(new AbortController().signal);
+  const releaseD = await scheduler.acquire(new AbortController().signal);
   const cancelled = new AbortController();
   const queued = scheduler.acquire(cancelled.signal);
   cancelled.abort(new Error('queued cancelled'));
@@ -178,7 +180,7 @@ test('bounded scheduling queues excess tasks and cancellation releases queued wo
   releaseA(); releaseA();
   const releaseNext = await next;
   assert.equal(started, true);
-  releaseB(); releaseNext();
+  releaseB(); releaseC(); releaseD(); releaseNext();
 });
 
 

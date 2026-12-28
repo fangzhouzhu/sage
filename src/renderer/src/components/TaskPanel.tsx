@@ -18,7 +18,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { Task, TaskStep } from '../../../preload/index';
-import { TASK_PHASES } from '../../../shared/taskWorkflow';
+import { TASK_CONCURRENCY_LIMIT, TASK_PHASES } from '../../../shared/taskWorkflow';
 import { useAppDialog } from './AppDialogProvider';
 import { ApprovalAction, type useApprovals } from './ApprovalInbox';
 import styles from './TaskPanel.module.css';
@@ -522,7 +522,7 @@ export default function TaskPanel({ source, approvals, taskJump, selectedTaskId,
       </>}
       {listState === 'ready' && <div className={styles.queue}>
         <AppIcon name="activity" size={16} />
-        <span>执行 {tasks.filter(t => ['running', 'waiting_for_approval'].includes(t.status)).length}/2</span>
+        <span>执行 {tasks.filter(t => ['running', 'waiting_for_approval'].includes(t.status)).length}/{TASK_CONCURRENCY_LIMIT}</span>
         <span>排队 {tasks.filter(t => t.status === 'pending').length}</span>
         <span>可恢复 {tasks.filter(t => ['blocked', 'failed'].includes(t.status) && t.workflow?.recoverable).length}</span>
       </div>}
