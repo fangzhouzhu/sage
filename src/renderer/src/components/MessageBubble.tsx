@@ -875,7 +875,7 @@ const MessageBubble: React.FC<Props> = ({
             {(hasTextContent || documentAttachments.length > 0) && (
               <div className={`${styles.bubble} ${styles.userBubble}`}>
                 <DocumentAttachmentList documents={documentAttachments} />
-                {hasTextContent && <pre className={styles.userText}>{message.content}</pre>}
+                {hasTextContent && <pre data-chat-text className={styles.userText}>{message.content}</pre>}
               </div>
             )}
           </>

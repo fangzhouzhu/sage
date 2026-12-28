@@ -23,6 +23,7 @@ import ProjectWorkbench from './components/ProjectWorkbench'
 import CreateProjectDialog from './components/CreateProjectDialog'
 import type { Project } from '../../preload'
 import { useMemo } from 'react'
+import SideChat, { type SideSession } from './components/SideChat'
 import ChatArea from './components/ChatArea'
 import { ChatComposer, createComposerDraft } from './components/InputBar'
 import KnowledgeBasePanel from './components/KnowledgeBase'
@@ -490,10 +491,12 @@ const App: React.FC = () => {
   const [editingProject, setEditingProject] = useState<Project | null>(null)
   const [showCreateProject, setShowCreateProject] = useState(false)
   const composerRef = useRef<HTMLTextAreaElement>(null)
+  const [sideSessions, setSideSessions] = useState<Record<string, SideSession>>({})
+  const visibleSideId = useRef<string>()
   const [composerDraft] = useState(createComposerDraft)
   const appendBlockDraft = useCallback((text: string) => {
     composerDraft.update(draft => ({ ...draft, input: draft.input ? draft.input + '\n' + text : text }))
-    requestAnimationFrame(() => {
+    queueMicrotask(() => {
       const input = composerRef.current
       input?.focus()
       if (input) input.setSelectionRange(input.value.length, input.value.length)
@@ -901,7 +904,7 @@ const App: React.FC = () => {
     loadingConversationIdsRef.current.delete(conversationId)
     setLoadingConversationIds((prev) => prev.filter((id) => id !== conversationId))
     // 生成完成：若用户当前没在看这个会话，则标记为未读（侧边栏显示圆点）
-    if (conversationId !== activeId && !unreadConversationIdsRef.current.has(conversationId)) {
+    if (conversationId !== activeId && conversationId !== visibleSideId.current && !unreadConversationIdsRef.current.has(conversationId)) {
       unreadConversationIdsRef.current.add(conversationId)
       setUnreadConversationIds((prev) => [...prev, conversationId])
     }
@@ -960,6 +963,8 @@ const App: React.FC = () => {
       setConversationSaveErrors(prev => { const next = { ...prev }; delete next[id]; return next })
       unreadConversationIdsRef.current.delete(id)
       setUnreadConversationIds((prev) => prev.filter((v) => v !== id))
+      setSideSessions(prev => Object.fromEntries(Object.entries(prev).filter(([parent, side]) =>
+        parent !== id && side.id !== id)))
       setConversations((prev) => prev.filter((c) => c.id !== id))
       if (activeId === id) {
         const remaining = conversations.filter((c) => c.id !== id)
@@ -1836,13 +1841,14 @@ const App: React.FC = () => {
       text: string,
       attachments: ImageAttachment[] = [],
       documentAttachments: RagFileMeta[] = [],
-      skillId?: string
+      skillId?: string,
+      sideTarget?: Conversation
     ) => {
-      if (isRagProcessing) return
+      if (!sideTarget && isRagProcessing) return
 
-      let convId = activeId
+      let convId = sideTarget?.id ?? activeId
       if (convId && isConversationLoading(convId)) return
-      let targetConv = conversations.find((c) => c.id === convId)
+      let targetConv = sideTarget ?? conversations.find((c) => c.id === convId)
       if (!convId) {
         const conv = { ...createConversation(null), modelSelection: pendingModel ?? defaultConversationModel(modelConfig), projectId: pendingProjectId, knowledgeBaseId: pendingKnowledgeBaseId }
         targetConv = conv
@@ -1856,7 +1862,7 @@ const App: React.FC = () => {
       if (!convId || !targetConv?.loaded) return
 
       const knowledge = buildKnowledgeOptions(agents.find(agent => agent.id === targetConv.agentProfileId))
-      if (shouldStartBackgroundTask(text, {
+      if (!sideTarget && shouldStartBackgroundTask(text, {
         projectId: targetConv.projectId,
         hasAttachments: Boolean(attachments.length || documentAttachments.length || ragFilesRef.current.length),
         hasKnowledge: Boolean(targetConv.knowledgeBaseId || knowledge.ragOnly || knowledge.kbIds?.length),
@@ -1925,7 +1931,7 @@ const App: React.FC = () => {
         return
       }
 
-      const currentRagFiles = ragFilesRef.current
+      const currentRagFiles = sideTarget ? [] : ragFilesRef.current
       const activeRagContextId = currentRagFiles.length > 0 ? ragContextId : undefined
       const userMsg: Message = {
         ...createMessage('user', text, attachments, documentAttachments),
@@ -2080,7 +2086,7 @@ const App: React.FC = () => {
 
       const removeDone = window.electronAPI.onDone(({ conversationId, status, checkpoint }) => {
         if (conversationId !== convId) return
-        if (shouldReleaseDocuments(status, checkpoint, keepDocuments, documentAttachments, ragFilesRef.current)) resetAttachments()
+        if (!sideTarget && shouldReleaseDocuments(status, checkpoint, keepDocuments, documentAttachments, ragFilesRef.current)) resetAttachments()
         finalize({ isStopped: status === 'aborted', checkpoint })
       })
 
@@ -2196,13 +2202,51 @@ const App: React.FC = () => {
     setWorkbenchOpen(true)
     setPreviewTarget({ conversationId: activeId, filePath: change.filePath, source: change.source, requestId: Date.now() })
   }
-  const workspaceToggle = !workbenchOpen && (
+  const side = activeId ? sideSessions[activeId] : undefined
+  const sideConversation = side?.id ? conversations.find(c => c.id === side.id) : undefined
+  const sideVisible = side?.open && !workbenchOpen
+  const visibleId = currentView === 'chat' && sideVisible ? side.id : undefined
+  useEffect(() => {
+    visibleSideId.current = visibleId
+    if (visibleId && unreadConversationIdsRef.current.delete(visibleId)) {
+      setUnreadConversationIds(prev => prev.filter(id => id !== visibleId))
+    }
+  }, [visibleId])
+  const updateSide = (session: SideSession) => {
+    if (activeId) setSideSessions(prev => ({ ...prev, [activeId]: session }))
+  }
+  const openSide = (quote?: string) => {
+    // A fresh selection starts a new thread after closing a sent chat, unless a draft is pending.
+    const startNew = quote && side?.id && !side.open && !side.store.getSnapshot().input
+    const session = !side || startNew ? { store: createComposerDraft(), focus: 0 } : side
+    if (quote) session.store.update(draft => ({
+      ...draft, input: draft.input ? draft.input + '\n' + quote : quote,
+    }))
+    setWorkbenchOpen(false)
+    updateSide({ ...session, open: true, focus: session.focus + 1 })
+  }
+  const sendSide = (text: string) => {
+    if (!activeConversation || !side || isConversationLoading(side.id)) return
+    const target = sideConversation ?? {
+      ...createConversation(activeConversation.agentProfileId),
+      modelSelection: activeConversation.modelSelection,
+      projectId: activeConversation.projectId,
+      knowledgeBaseId: activeConversation.knowledgeBaseId,
+    }
+    if (!sideConversation) {
+      setConversations(prev => [target, ...prev])
+      updateSide({ ...side, id: target.id })
+    }
+    void handleSend(text, [], [], undefined, target)
+  }
+  const workspaceToggle = !workbenchOpen && <>
+    {side && !sideVisible && <Action icon="chat" label="重新打开侧边聊天" onClick={() => openSide()} />}
     <Action icon="sidebar" label="展开工作区" className={desk.workspaceToggle} data-open-workbench
       aria-expanded={false} onClick={() => {
         setWorkbenchOpen(true)
         requestAnimationFrame(() => workspace.current?.querySelector<HTMLButtonElement>('[data-close-workbench]')?.focus())
       }} />
-  )
+  </>
   const matchingSettings = [
     { id: DEFAULT_SETTINGS_TAB, icon: 'settings' as const, label: '外观设置', keywords: ' 颜色 主题 深色 浅色 背景 强调色 前景 文字颜色 字体 界面字号 内容字体大小 代码字体大小 聊天字号 行距 布局 动画 代码 换行' },
     { id: 'models', icon: 'sliders' as const, label: '模型设置', keywords: ' API Key 密钥 模型 服务商 本地 Ollama' },
@@ -2227,6 +2271,7 @@ const App: React.FC = () => {
         </div>
       ) : !showWelcome && <ChatArea
         key={activeId}
+        onQuote={(quote, inSide) => inSide ? openSide(quote) : appendBlockDraft(quote)}
         conversationId={activeId}
         projectMode={Boolean(activeConversation?.projectId)}
         awaitingApproval={approvals.requests.some(item => item.conversationId === activeId)}
@@ -2645,6 +2690,15 @@ const App: React.FC = () => {
             <div className={desk.chat}>
               {activeProject ? <ProjectWorkbench key={activeProject.id} project={activeProject} conversation={activeConversation} action={workspaceToggle}>{chatContent}</ProjectWorkbench> : chatContent}
             </div>
+            {sideVisible && <SideChat key={activeId} session={side} conversation={sideConversation}
+              busy={isConversationLoading(side.id)} onSend={sendSide}
+              onOpen={() => { if (side.id) handleSelect(side.id) }}
+              onClose={() => {
+                updateSide({ ...side, open: false })
+                requestAnimationFrame(() => composerRef.current?.focus())
+              }}>
+              {side.id && <ApprovalAction inbox={approvals} conversationId={side.id} />}
+            </SideChat>}
             {workbenchOpen && <Workbench
               key={JSON.stringify([activeId, activeProject?.root])}
               project={activeProject}

@@ -1,0 +1,49 @@
+.side {
+  display: flex;
+  flex-direction: column;
+  width: clamp(300px, 40%, 560px);
+  min-width: 0;
+  container-type: inline-size;
+  border-left: 1px solid var(--ui-border);
+  background: var(--ui-surface-card);
+  color: var(--ui-color-primary);
+  font-size: 13px;
+}
+.history {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 12px;
+  padding: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-shell);
+  box-shadow: var(--ui-shadow-sm);
+}
+.composer:has(textarea:focus) { border-color: var(--ui-field-border-focus); }
+.composer textarea {
+  min-width: 0;
+  flex: 1;
+  field-sizing: content;
+  height: auto;
+  min-height: 68px;
+  max-height: 30vh;
+  font-size: var(--chat-font-size);
+  resize: none;
+  line-height: 1.6;
+}
+.composer textarea:enabled:is(:hover, :focus) { background: transparent; box-shadow: none; }
+.composer button[data-icon-only]:enabled {
+  background: var(--ui-color-accent);
+  color: var(--ui-accent-on);
+}
+@container (max-width: 640px) {
+  .side { width: 100%; }
+  :global(div):has(+ .side) { display: none; }
+}

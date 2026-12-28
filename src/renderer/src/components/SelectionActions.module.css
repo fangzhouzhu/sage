@@ -1,0 +1,29 @@
+.menu {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-control-radius);
+  background: var(--ui-surface-card);
+  box-shadow: var(--ui-shadow-sm);
+  user-select: none;
+}
+.menu button {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ui-color-body);
+  font-size: 13px;
+  cursor: pointer;
+}
+.menu button:hover, .menu button:focus-visible { background: var(--ui-surface-accent); }
+.menu button + button { margin-left: 1px; }
+.menu::before {
+  content: '';
+  width: 1px;
+  background: var(--ui-border);
+  order: 1;
+}
+.menu button:last-child { order: 2; }

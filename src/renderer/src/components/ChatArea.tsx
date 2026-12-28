@@ -5,11 +5,13 @@ import type { ImageAttachment } from '../../../preload'
 import { prefersReducedMotion } from '../appearance'
 import { PAGE_SIZE, useMessagePages } from './useMessagePages'
 import ConversationTimeline from './ConversationTimeline'
+import SelectionActions from './SelectionActions'
 import MessageBubble from './MessageBubble'
 import styles from './ChatArea.module.css'
 import AppIcon from './AppIcon'
 
 interface Props {
+  onQuote?: (quote: string, side: boolean) => void
   conversationId?: string | null
   projectMode?: boolean
   awaitingApproval?: boolean
@@ -31,6 +33,7 @@ interface Props {
 
 const ChatArea: React.FC<Props> = ({
   conversationId,
+  onQuote,
   projectMode,
   awaitingApproval,
   jumpTarget,
@@ -281,7 +284,8 @@ const ChatArea: React.FC<Props> = ({
 
   return (
     <div className={styles.container}>
-      <div ref={scrollRef} className={styles.scroll} onScroll={handleScroll}
+      {onQuote && <SelectionActions scroll={scrollRef} onQuote={onQuote} />}
+      <div ref={scrollRef} tabIndex={-1} className={styles.scroll} onScroll={handleScroll}
         onWheel={event => {
           if (event.deltaY < 0 && event.currentTarget.scrollTop === 0 && !jumpTarget && !historyError) void loadOlder()
         }}>
