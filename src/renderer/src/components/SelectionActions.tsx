@@ -58,7 +58,7 @@ export default function SelectionActions({ scroll, onQuote }: {
     document.addEventListener('pointerdown', down)
     document.addEventListener('pointerup', up)
     document.addEventListener('pointercancel', up)
-    document.addEventListener('keydown', keyboard)
+    document.addEventListener('keydown', keyboard, true)
     document.addEventListener('focusin', leave)
     root.addEventListener('scroll', hide, true)
     window.addEventListener('resize', hide)
@@ -67,7 +67,7 @@ export default function SelectionActions({ scroll, onQuote }: {
       document.removeEventListener('pointerdown', down)
       document.removeEventListener('pointerup', up)
       document.removeEventListener('pointercancel', up)
-      document.removeEventListener('keydown', keyboard)
+      document.removeEventListener('keydown', keyboard, true)
       document.removeEventListener('focusin', leave)
       root.removeEventListener('scroll', hide, true)
       window.removeEventListener('resize', hide)
@@ -89,7 +89,7 @@ export default function SelectionActions({ scroll, onQuote }: {
   const quote = (side: boolean) => {
     window.getSelection()?.removeAllRanges()
     setSelection(null)
-    onQuote(selection.text.replace(/^/gm, '> ') + '\n\n', side)
+    onQuote(selection.text, side)
   }
   return createPortal(
     <div ref={menu} role="group" aria-label="引用选中文本" className={styles.menu}

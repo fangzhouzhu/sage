@@ -494,8 +494,10 @@ const App: React.FC = () => {
   const [sideSessions, setSideSessions] = useState<Record<string, SideSession>>({})
   const visibleSideId = useRef<string>()
   const [composerDraft] = useState(createComposerDraft)
-  const appendBlockDraft = useCallback((text: string) => {
-    composerDraft.update(draft => ({ ...draft, input: draft.input ? draft.input + '\n' + text : text }))
+  const appendBlockDraft = useCallback((text: string, quote = false) => {
+    composerDraft.update(draft => quote
+      ? { ...draft, quotes: [...(draft.quotes ?? []), text] }
+      : { ...draft, input: draft.input ? draft.input + '\n' + text : text })
     queueMicrotask(() => {
       const input = composerRef.current
       input?.focus()
@@ -1157,13 +1159,6 @@ const App: React.FC = () => {
   }, [draftSkills, readSkillEditorDraft, skillEditorMode])
 
   const selectedModel = activeConversation ? activeConversation.modelSelection : pendingModel
-  const composerConfig = useMemo(() => {
-    if (!selectedModel) return modelConfig
-    const { provider, model } = selectedModel
-    return { ...modelConfig, chat: { provider, model },
-      activeOnlineProfileId: selectedModel.provider === 'ollama' ? null : selectedModel.profileId }
-  }, [modelConfig, selectedModel])
-
   const chooseConversationModel = useCallback((modelSelection: ConversationModel) => {
     if (!activeConversation) {
       setPendingModel(modelSelection)
@@ -1182,16 +1177,6 @@ const App: React.FC = () => {
     const selection = restoreConversationModel(modelConfig, models, lastReply?.modelInfo?.model)
     if (selection) chooseConversationModel(selection)
   }, [activeConversation, selectedModel, modelConfig, models, settingsLoading, settingsLoadErrors, chooseConversationModel])
-
-  const handleInlineRouteUpdate = (_key: 'chat' | 'agent' | 'rag', patch: Partial<RouteModelConfig>) => {
-    if (patch.provider === 'ollama' && patch.model) chooseConversationModel({ provider: 'ollama', model: patch.model })
-  }
-
-  const handleInlineApplyOnlineProfile = (profileId: string, model?: string) => {
-    const profile = modelConfig.onlineProfiles.find(item => item.id === profileId)
-    if (profile && model && enabledProfileModels(profile).includes(model))
-      chooseConversationModel({ provider: 'openai-compatible', profileId, model })
-  }
 
   const handleInlineUpdateModelThinking = useCallback(
     async (profileId: string, model: string, level: ThinkingLevel) => {
@@ -2217,19 +2202,29 @@ const App: React.FC = () => {
   }
   const openSide = (quote?: string) => {
     // A fresh selection starts a new thread after closing a sent chat, unless a draft is pending.
-    const startNew = quote && side?.id && !side.open && !side.store.getSnapshot().input
+    const draft = side?.store.getSnapshot()
+    const startNew = quote && side?.id && !side.open && !draft?.input && !draft?.quotes?.length &&
+      !draft?.imageAttachments.length && !draft?.selectedSkills.length
     const session = !side || startNew ? { store: createComposerDraft(), focus: 0 } : side
     if (quote) session.store.update(draft => ({
-      ...draft, input: draft.input ? draft.input + '\n' + quote : quote,
+      ...draft, quotes: [...(draft.quotes ?? []), quote],
     }))
     setWorkbenchOpen(false)
     updateSide({ ...session, open: true, focus: session.focus + 1 })
   }
-  const sendSide = (text: string) => {
+  const sideModel = sideConversation?.modelSelection ?? side?.model ?? selectedModel
+  const chooseSideModel = (model: ConversationModel) => {
+    if (!side) return
+    if (!sideConversation) return updateSide({ ...side, model })
+    const updated = { ...sideConversation, modelSelection: model }
+    setConversations(prev => prev.map(c => c.id === updated.id ? updated : c))
+    void persistConversation(updated, true).catch(() => {})
+  }
+  const sendSide = (text: string, images: ImageAttachment[], documents: RagFileMeta[], skillId?: string) => {
     if (!activeConversation || !side || isConversationLoading(side.id)) return
     const target = sideConversation ?? {
       ...createConversation(activeConversation.agentProfileId),
-      modelSelection: activeConversation.modelSelection,
+      modelSelection: sideModel,
       projectId: activeConversation.projectId,
       knowledgeBaseId: activeConversation.knowledgeBaseId,
     }
@@ -2237,8 +2232,26 @@ const App: React.FC = () => {
       setConversations(prev => [target, ...prev])
       updateSide({ ...side, id: target.id })
     }
-    void handleSend(text, [], [], undefined, target)
+    void handleSend(text, images, documents, skillId, target)
   }
+  const quoteSelection = (text: string, inSide: boolean) => {
+    if (inSide) openSide(text)
+    else appendBlockDraft(text, true)
+  }
+  const composerOptions = (selection: ConversationModel | undefined, choose: (model: ConversationModel) => void) => ({
+    projects, selectedProjectId: activeProjectId, localModels: selectableModels,
+    onlineModelCandidates, skills: draftSkills,
+    modelConfig, modelSelection: selection,
+    onUpdateRoute: (_key: 'chat' | 'agent' | 'rag', patch: Partial<RouteModelConfig>) => {
+      if (patch.provider === 'ollama' && patch.model) choose({ provider: 'ollama', model: patch.model })
+    },
+    onApplyOnlineProfile: (profileId: string, model?: string) => {
+      const profile = modelConfig.onlineProfiles.find(item => item.id === profileId)
+      if (profile && model && enabledProfileModels(profile).includes(model))
+        choose({ provider: 'openai-compatible', profileId, model })
+    },
+    onUpdateModelThinking: handleInlineUpdateModelThinking,
+  })
   const workspaceToggle = !workbenchOpen && <>
     {side && !sideVisible && <Action icon="chat" label="重新打开侧边聊天" onClick={() => openSide()} />}
     <Action icon="sidebar" label="展开工作区" className={desk.workspaceToggle} data-open-workbench
@@ -2271,7 +2284,7 @@ const App: React.FC = () => {
         </div>
       ) : !showWelcome && <ChatArea
         key={activeId}
-        onQuote={(quote, inSide) => inSide ? openSide(quote) : appendBlockDraft(quote)}
+        onQuote={quoteSelection}
         conversationId={activeId}
         projectMode={Boolean(activeConversation?.projectId)}
         awaitingApproval={approvals.requests.some(item => item.conversationId === activeId)}
@@ -2302,8 +2315,7 @@ const App: React.FC = () => {
         welcome={showWelcome}
         inputRef={composerRef}
         store={composerDraft}
-        projects={projects}
-        selectedProjectId={activeProjectId}
+        {...composerOptions(selectedModel, chooseConversationModel)}
         onSelectProject={!activeId ? id => { if (id !== activeProjectId) void selectProject(id) } : undefined}
         onNewProject={() => void openProject()}
         knowledgeBases={knowledgeBases}
@@ -2323,13 +2335,6 @@ const App: React.FC = () => {
         onKeepDocuments={setKeepDocuments}
         onRemoveFile={handleRemoveRagFile}
         modelSelectionDisabled={chatLoading}
-        modelConfig={composerConfig}
-        localModels={selectableModels}
-        onlineModelCandidates={onlineModelCandidates}
-        skills={draftSkills}
-        onUpdateRoute={handleInlineRouteUpdate}
-        onApplyOnlineProfile={handleInlineApplyOnlineProfile}
-        onUpdateModelThinking={handleInlineUpdateModelThinking}
       />}
     </>
   )
@@ -2691,7 +2696,9 @@ const App: React.FC = () => {
               {activeProject ? <ProjectWorkbench key={activeProject.id} project={activeProject} conversation={activeConversation} action={workspaceToggle}>{chatContent}</ProjectWorkbench> : chatContent}
             </div>
             {sideVisible && <SideChat key={activeId} session={side} conversation={sideConversation}
-              busy={isConversationLoading(side.id)} onSend={sendSide}
+              busy={isConversationLoading(side.id)}
+              onQuote={quoteSelection}
+              composer={{ ...composerOptions(sideModel, chooseSideModel), onSend: sendSide }}
               onOpen={() => { if (side.id) handleSelect(side.id) }}
               onClose={() => {
                 updateSide({ ...side, open: false })

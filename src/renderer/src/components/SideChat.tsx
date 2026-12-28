@@ -1,7 +1,9 @@
+import SelectionActions from './SelectionActions'
 import React, { useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Conversation } from '../types/conversation'
-import { FormTextarea } from './FormField'
-import { createComposerDraft } from './InputBar'
+import { splitQuotes } from './ChatQuotes'
+import type { ConversationModel } from '../../../shared/conversationModel'
+import { ChatComposer, createComposerDraft } from './InputBar'
 import { DraftAction } from './MessageBlocks'
 import MessageBubble from './MessageBubble'
 import { UIHost } from './OpenUISurface'
@@ -12,31 +14,34 @@ import styles from './SideChat.module.css'
 export interface SideSession {
   id?: string
   store: ReturnType<typeof createComposerDraft>
+  model?: ConversationModel
   open: boolean
   focus: number
 }
 
-export default function SideChat({ session, conversation, busy, onSend, onClose, onOpen, children }: {
+export default function SideChat({ session, conversation, busy, composer, onQuote, onClose, onOpen, children }: {
   session: SideSession
   conversation?: Conversation
   busy: boolean
-  onSend: (text: string) => void
+  composer: Pick<React.ComponentProps<typeof ChatComposer>, 'onSend' | 'projects' | 'selectedProjectId' |
+    'modelConfig' | 'modelSelection' | 'localModels' | 'onlineModelCandidates' | 'skills' | 'onUpdateRoute' |
+    'onApplyOnlineProfile' | 'onUpdateModelThinking'>
+  onQuote: (quote: string, side: boolean) => void
   onClose: () => void
   onOpen: () => void
   children?: React.ReactNode
 }) {
   const { store } = session
-  const { input } = useSyncExternalStore(store.subscribe, store.getSnapshot)
+  const { input, quotes } = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const field = useRef<HTMLTextAreaElement>(null)
   const history = useRef<HTMLDivElement>(null)
   const follow = useRef(true)
   const messages = conversation?.messages
   const last = messages?.at(-1)
-  const setInput = (value: string) => store.update(draft => ({ ...draft, input: value }))
   const scroll = () => {
     if (follow.current && history.current) history.current.scrollTop = history.current.scrollHeight
   }
-  useLayoutEffect(scroll, [messages, input])
+  useLayoutEffect(scroll, [messages, input, quotes])
   useLayoutEffect(() => {
     const node = field.current
     if (!node) return
@@ -45,23 +50,17 @@ export default function SideChat({ session, conversation, busy, onSend, onClose,
     node.scrollTop = node.scrollHeight
   }, [session.focus])
 
-  const send = () => {
-    if (!input.trim() || busy) return
-    follow.current = true
-    onSend(input.trim())
-    setInput('')
-    field.current?.focus()
-  }
-
   return <aside className={styles.side} aria-label="侧边聊天" onKeyDown={event => {
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing) onClose()
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.nativeEvent.isComposing &&
+        event.currentTarget.contains(event.target as Node) && !event.currentTarget.querySelector('[aria-expanded="true"]')) onClose()
   }}>
     <header className={desk.toolbar}>
       <strong>侧边聊天</strong>
       {conversation && <Action icon="openExternal" label="在主窗口打开对话" onClick={onOpen} />}
       <Action icon="close" label="关闭侧边聊天" onClick={onClose} />
     </header>
-    <div ref={history} className={styles.history} role="log" aria-label="侧边聊天消息"
+    <SelectionActions scroll={history} onQuote={onQuote} />
+    <div ref={history} tabIndex={-1} className={styles.history} role="log" aria-label="侧边聊天消息"
       onScroll={event => {
         const element = event.currentTarget
         follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 40
@@ -73,25 +72,27 @@ export default function SideChat({ session, conversation, busy, onSend, onClose,
             onStreamLayout={scroll} onCopy={() => {}} onEdit={() => {}} onRegenerate={() => {}} />)}
         </DraftAction.Provider>
       </UIHost.Provider>
-      {!messages?.length && <p className={desk.muted}>发送后会保存为独立对话。</p>}
       {last?.isError && !busy && <Action label="重新编辑问题" onClick={() => {
-        const question = messages?.at(-2)?.content
-        if (question && !input.includes(question)) setInput(question + (input ? '\n' + input : ''))
+        const previous = messages?.at(-2)
+        if (previous?.role !== 'user') return
+        const restored = splitQuotes(previous.content)
+        store.update(draft => ({
+          ...draft,
+          quotes: [...new Set([...restored.quotes, ...(draft.quotes ?? [])])],
+          input: draft.input.includes(restored.question) ? draft.input : [restored.question, draft.input].filter(Boolean).join('\n'),
+          imageAttachments: [...new Map([...(previous.attachments ?? []), ...draft.imageAttachments].map(item => [item.id, item])).values()].slice(0, 6),
+        }))
         field.current?.focus()
       }} />}
     </div>
     {children}
-    <div className={styles.composer}>
-      <FormTextarea ref={field} variant="quiet" aria-label="侧边聊天输入框" rows={3}
-        placeholder="继续提问…" value={input} onChange={event => setInput(event.target.value)}
-        onKeyDown={event => {
-          if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-            event.preventDefault()
-            send()
-          }
-        }} />
-      {busy && session.id ? <Action icon="stop" label="停止侧边回复" onClick={() => window.electronAPI.abortChat(session.id ?? null)} />
-        : <Action icon="send" label="发送侧边消息" disabled={!input.trim()} onClick={send} />}
-    </div>
+    <ChatComposer {...composer} sideChat store={store} inputRef={field}
+      isLoading={busy} modelSelectionDisabled={busy}
+      isRagProcessing={false} ragFiles={[]} ragStatusText=""
+      onSend={(...args) => {
+        follow.current = true
+        composer.onSend(...args)
+      }}
+      onAbort={() => { if (session.id) window.electronAPI.abortChat(session.id) }} />
   </aside>
 }

@@ -1,3 +1,4 @@
+import { ChatQuotes, splitQuotes } from './ChatQuotes'
 import { UIMessage, OpenUISurface } from './OpenUISurface'
 import { MarkdownPre, AnswerTable } from './AnswerMarkdown'
 import { withMessageBlocks } from './MessageBlocks'
@@ -844,6 +845,7 @@ const MessageBubble: React.FC<Props> = ({
   if (failure) items.push({ label: '错误详情', icon: 'alert', onSelect: () => setPanel('错误详情') })
   const rect = anchor?.getBoundingClientRect()
   const closePanel = () => { setPanel(null); more.current?.focus() }
+  const prompt = isUser ? splitQuotes(message.content) : null
   const isImageOnlyBubble =
     attachments.length > 0 && documentAttachments.length === 0 && !hasTextContent
 
@@ -872,10 +874,11 @@ const MessageBubble: React.FC<Props> = ({
                 <AttachmentGallery attachments={[attachment]} onReuse={onAttachmentsReuse} />
               </div>
             ))}
-            {(hasTextContent || documentAttachments.length > 0) && (
+            {prompt && <ChatQuotes quotes={prompt.quotes} />}
+            {(prompt?.question || documentAttachments.length > 0) && (
               <div className={`${styles.bubble} ${styles.userBubble}`}>
                 <DocumentAttachmentList documents={documentAttachments} />
-                {hasTextContent && <pre data-chat-text className={styles.userText}>{message.content}</pre>}
+                {prompt?.question && <pre data-chat-text className={styles.userText}>{prompt.question}</pre>}
               </div>
             )}
           </>

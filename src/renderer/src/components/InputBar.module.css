@@ -508,3 +508,24 @@ textarea.textarea:enabled:is(:hover, :focus) {
 .modelBilling { flex-shrink: 0; white-space: nowrap; padding: 2px 5px; border-radius: 4px; background: var(--ui-hover); color: var(--ui-color-muted); font-size: 10px; }
 .modelBilling[data-billing='free'] { color: var(--ui-color-success); }
 .modelBilling[data-billing='paid'] { color: var(--ui-color-warning); }
+
+.sideChat { padding: 8px clamp(10px, 3cqi, 28px) 14px; }
+.sideChat .inner { max-width: 740px; }
+.sideChat .composer { padding: 10px; gap: 4px; }
+.sideChat textarea.textarea { padding: 2px 3px; min-height: 42px; max-height: min(140px, 20vh); }
+.sideChat .sendBtn, .sideChat .stopBtn { width: 30px; height: 30px; }
+.sideChat .uploadBtn { background: transparent; }
+.sideChat .uploadBtn:hover { background: var(--ui-icon-hover); }
+.sideChat .composerFooter { align-items: center; }
+@container (min-width: 335px) and (max-width: 480px) {
+  .sideChat .footerControls { flex: 0 0 169px; }
+  .sideChat .footerActions { flex: 1 1 130px; }
+}
+@container (max-width: 334px) {
+  .sideChat .footerControls { flex-basis: 100%; }
+}
+
+.imageError { color: var(--ui-color-danger); font-size: 12px; }
+.sideChat .inner:has(textarea:focus-visible) {
+  border-color: color-mix(in srgb, var(--ui-field-border-focus) 35%, var(--ui-border));
+}

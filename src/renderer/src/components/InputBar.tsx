@@ -1,4 +1,6 @@
+import { ChatQuotes, withQuotes } from './ChatQuotes'
 import { FormTextarea } from './FormField'
+import type { ConversationModel } from '../../../shared/conversationModel'
 import ModelSelect from './ModelSelect'
 import type { ModelRouteConfig, RouteModelConfig } from '../modelSettings'
 import type { ThinkingLevel } from '../../../shared/modelAvailability'
@@ -27,6 +29,7 @@ type InputContextMenuState = {
 }
 
 export type InputBarDraft = {
+  quotes?: string[]
   input: string
   imageAttachments: ImageAttachment[]
   selectedSkills: SkillConfig[]
@@ -74,6 +77,7 @@ function Starters({ projectMode, onSuggest }: { projectMode: boolean; onSuggest:
 }
 
 interface Props {
+  sideChat?: boolean
   inputRef?: React.RefObject<HTMLTextAreaElement>
   draft?: InputBarDraft
   onDraftChange?: React.Dispatch<React.SetStateAction<InputBarDraft>>
@@ -100,10 +104,11 @@ interface Props {
   isRagProcessing: boolean
   ragStatusText: string
   ragFiles: RagFileMeta[]
-  onPickFiles: () => void | Promise<void>
+  onPickFiles?: () => void | Promise<void>
   keepDocuments?: boolean
   onKeepDocuments?: (keep: boolean) => void
-  onRemoveFile: (id: string) => void | Promise<void>
+  onRemoveFile?: (id: string) => void | Promise<void>
+  modelSelection?: ConversationModel
   modelSelectionDisabled?: boolean
   modelConfig: ModelRouteConfig
   localModels: string[]
@@ -236,6 +241,7 @@ function extractSkillsFromInput(input: string, skills: SkillConfig[], selectedId
 const InputBar: React.FC<Props> = ({
   inputRef, draft: externalDraft, onDraftChange, projects = [], selectedProjectId = null, onSelectProject, onNewProject,
   knowledgeBases, selectedKnowledgeBaseId, onSelectKnowledgeBase, knowledgeState, onRetryKnowledge,
+  sideChat = false,
   welcome = false,
   projectMode = false,
   onSend,
@@ -248,6 +254,7 @@ const InputBar: React.FC<Props> = ({
   keepDocuments = false,
   onKeepDocuments,
   onRemoveFile,
+  modelSelection,
   modelSelectionDisabled,
   modelConfig,
   localModels,
@@ -258,7 +265,7 @@ const InputBar: React.FC<Props> = ({
   onUpdateModelThinking,
 }) => {
   const [localDraft, setLocalDraft] = useState<InputBarDraft>({ input: '', imageAttachments: [], selectedSkills: [] })
-  const { input, imageAttachments, selectedSkills: chosen } = externalDraft ?? localDraft
+  const { input, quotes = [], imageAttachments, selectedSkills: chosen } = externalDraft ?? localDraft
   const selectedSkills = useMemo(() => chosen.flatMap(item => skills.find(skill => skill.id === item.id && skill.enabled) ?? []), [chosen, skills])
   const updateDraft = onDraftChange ?? setLocalDraft
   const setInput = (input: string) => updateDraft(current => ({ ...current, input }))
@@ -267,6 +274,9 @@ const InputBar: React.FC<Props> = ({
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const suggestionId = React.useId()
+  const addMenuId = React.useId()
+  const imagePicker = useRef<HTMLInputElement>(null)
+  const [imageError, setImageError] = useState('')
   const [suggestionPlacement, setSuggestionPlacement] = useState<'below' | 'above'>('below')
   const [contextMenu, setContextMenu] = useState<InputContextMenuState | null>(null)
   const [isAddMenuOpen, setIsAddMenuOpen] = useState(false)
@@ -412,15 +422,15 @@ const InputBar: React.FC<Props> = ({
   const access = useFolderAccess(projectRoot)
   const handleSend = async () => {
     const skillPrefix = selectedSkills.map((skill) => `#${skill.name}`).join(' ')
-    const message = [skillPrefix, input.trim()].filter(Boolean).join(' ').trim()
+    const message = withQuotes(quotes, [skillPrefix, input.trim()].filter(Boolean).join(' '))
     if ((!message && imageAttachments.length === 0) || isBusy) return
 
     if (projectRoot && (access.busy || (!access.current?.approvalMode && !await access.ensure()))) return
-    setInput('')
-    setImageAttachments([])
-    setSelectedSkills([])
+    setImageError('')
+    updateDraft({ input: '', imageAttachments: [], selectedSkills: [] })
     setActiveSuggestionIndex(0)
     onSend(message, imageAttachments, ragFiles, selectedSkills[0]?.id)
+    if (sideChat) textareaRef.current?.focus()
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -488,8 +498,17 @@ const InputBar: React.FC<Props> = ({
     const imageFiles = Array.from(files).filter((file) => file.type.startsWith('image/'))
     if (imageFiles.length === 0) return
 
-    const nextAttachments = await Promise.all(imageFiles.map((file) => createImageAttachment(file, source)))
-    setImageAttachments((prev) => [...prev, ...nextAttachments].slice(0, 6))
+    setImageError('')
+    if (imageFiles.length + imageAttachments.length > 6) {
+      setImageError('每次最多添加 6 张图片，请减少选择。')
+      return
+    }
+    try {
+      const nextAttachments = await Promise.all(imageFiles.map((file) => createImageAttachment(file, source)))
+      setImageAttachments((prev) => [...prev, ...nextAttachments].slice(0, 6))
+    } catch {
+      setImageError('无法读取图片，请重新选择。')
+    }
   }
 
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -505,6 +524,7 @@ const InputBar: React.FC<Props> = ({
   }
 
   const removeImageAttachment = (attachmentId: string) => {
+    setImageError('')
     setImageAttachments((prev) => prev.filter((item) => item.id !== attachmentId))
     requestAnimationFrame(() => textareaRef.current?.focus())
   }
@@ -564,14 +584,14 @@ const InputBar: React.FC<Props> = ({
       : projectMode ? '描述要在当前项目中编写或修改的代码...' : '输入消息，Shift + Enter 换行'
 
   return (
-    <div className={`${styles.container} ${welcome ? styles.welcome : ''}`}>
+    <div className={`${styles.container} ${sideChat ? styles.sideChat : ''} ${welcome ? styles.welcome : ''}`}>
       {welcome && <h1 className={styles.heading}>
         <AppIcon name="brand" size={50} />
         {projectMode ? '想在项目里做些什么？' : '今天想做些什么？'}
       </h1>}
       <div className={styles.inner}>
         {isAddMenuOpen && (
-          <div ref={addMenuRef} id="composer-add-menu" className={styles.addMenu} role="menu" aria-label="添加">
+          <div ref={addMenuRef} id={addMenuId} className={styles.addMenu} role="menu" aria-label="添加">
             <div className={styles.addMenuHeading}>添加</div>
             <button
               type="button"
@@ -581,7 +601,7 @@ const InputBar: React.FC<Props> = ({
               onClick={() => {
                 setIsAddMenuOpen(false)
                 addButtonRef.current?.focus()
-                void onPickFiles()
+                void onPickFiles?.()
               }}
             >
               <AppIcon name="attach" size={17} />
@@ -608,7 +628,7 @@ const InputBar: React.FC<Props> = ({
                 <span className={styles.fileName}>{file.name}</span>
                 <button
                   className={styles.fileRemove}
-                  onClick={() => void onRemoveFile(file.id)}
+                  onClick={() => void onRemoveFile?.(file.id)}
                   title="移除该文档"
                   aria-label={`移除文档 ${file.name}`}
                   disabled={isBusy}
@@ -636,6 +656,11 @@ const InputBar: React.FC<Props> = ({
                 disabled={isBusy}
               />}
 
+              {imageError && <div className={styles.imageError} role="alert">{imageError}</div>}
+              <ChatQuotes quotes={quotes} onRemove={index => {
+                updateDraft(draft => ({ ...draft, quotes: quotes.filter((_, i) => i !== index) }))
+                textareaRef.current?.focus()
+              }} />
               {selectedSkills.length > 0 && (
                 <div className={styles.selectedSkillRow}>
                   {selectedSkills.map((skill) => (
@@ -690,11 +715,11 @@ const InputBar: React.FC<Props> = ({
                 onPaste={handlePaste}
                 onClick={() => setActiveSuggestionIndex(0)}
                 onContextMenu={handleTextareaContextMenu}
-                aria-label="消息输入框"
+                aria-label={sideChat ? '侧边聊天输入框' : '消息输入框'}
                 aria-autocomplete="list"
                 aria-controls={suggestedSkills.length ? suggestionId : undefined}
                 aria-activedescendant={suggestedSkills.length ? suggestionId + suggestionIndex : undefined}
-                placeholder={placeholder}
+                placeholder={sideChat ? '和 Sage 一起工作' : placeholder}
                 spellCheck={false}
                 rows={1}
               />
@@ -756,26 +781,32 @@ const InputBar: React.FC<Props> = ({
           {projectRoot && <FolderNotice access={access} />}
           <div className={styles.composerFooter}>
             <div className={styles.footerControls}>
+              {sideChat && <input ref={imagePicker} hidden type="file" multiple accept="image/*" onChange={event => {
+                const files = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                void appendImages(files, 'file')
+              }} />}
               <button
                 ref={addButtonRef}
                 type="button"
                 className={styles.uploadBtn}
                 onClick={() => {
                   setContextMenu(null)
-                  setIsAddMenuOpen((open) => !open)
+                  if (sideChat) imagePicker.current?.click()
+                  else setIsAddMenuOpen((open) => !open)
                 }}
                 onKeyDown={(event) => {
-                  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                  if (!sideChat && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
                     event.preventDefault()
                     setIsAddMenuOpen(true)
                   }
                 }}
                 disabled={isBusy}
-                title="添加文件和文件夹"
-                aria-label="添加文件和文件夹"
-                aria-haspopup="menu"
-                aria-expanded={isAddMenuOpen}
-                aria-controls={isAddMenuOpen ? 'composer-add-menu' : undefined}
+                title={sideChat ? '添加图片' : '添加文件和文件夹'}
+                aria-label={sideChat ? '添加图片' : '添加文件和文件夹'}
+                aria-haspopup={sideChat ? undefined : 'menu'}
+                aria-expanded={sideChat ? undefined : isAddMenuOpen}
+                aria-controls={isAddMenuOpen ? addMenuId : undefined}
               >
                 <AppIcon name="plus" size={19} />
               </button>
@@ -783,14 +814,14 @@ const InputBar: React.FC<Props> = ({
             </div>
 
             <div className={styles.footerActions}>
-              <ModelSelect modelConfig={modelConfig} localModels={localModels} disabled={modelSelectionDisabled}
+              <ModelSelect selection={modelSelection} modelConfig={modelConfig} localModels={localModels} disabled={modelSelectionDisabled}
                 onUpdateModelThinking={onUpdateModelThinking}
                 onChange={selected => {
                   if (selected?.provider === 'openai-compatible') void onApplyOnlineProfile(selected.profileId, selected.model)
                   else if (selected) void onUpdateRoute('chat', selected)
                 }} />
               {isLoading ? (
-                <button type="button" className={styles.stopBtn} onClick={onAbort} aria-label="停止生成" title="停止生成">
+                <button type="button" className={styles.stopBtn} onClick={onAbort} aria-label={sideChat ? '停止侧边回复' : '停止生成'} title="停止生成">
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <rect x="6" y="6" width="12" height="12" rx="2" />
                   </svg>
@@ -799,7 +830,8 @@ const InputBar: React.FC<Props> = ({
                 <button
                   className={styles.sendBtn}
                   onClick={handleSend}
-                  disabled={(!input.trim() && selectedSkills.length === 0 && imageAttachments.length === 0) || isBusy || Boolean(projectRoot && (access.busy || !access.current))}
+                  disabled={(!quotes.length && !input.trim() && selectedSkills.length === 0 && imageAttachments.length === 0) || isBusy || Boolean(projectRoot && (access.busy || !access.current))}
+                  aria-label={sideChat ? '发送侧边消息' : '发送消息'}
                   title="发送消息"
                 >
                   <AppIcon name="send" size={20} />
