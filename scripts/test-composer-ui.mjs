@@ -29,7 +29,7 @@ function ProjectActivity(){
   const [pin,setPin]=useState(false);const [generating,setGenerating]=useState(false);const [store]=useState(createComposerDraft);window.setGenerating=setGenerating;window.showPin=()=>setGenerating("draft");
   return <section id="project-activity" hidden style={{position:'fixed',inset:0,width:'min(100%, var(--project-activity-width, 1000px))',zIndex:20,background:'var(--ui-bg-page)'}}>
     <div style={{display:'flex',flexDirection:'column',height:'100%'}}>
-      <ProjectWorkbench project={{id:'one',name:'很长的项目名称'.repeat(15)}} conversationTitle={'很长的会话标题'.repeat(15)}
+      <ProjectWorkbench project={{id:'one',name:'很长的项目名称'.repeat(15)}} conversation={{title:'很长的会话标题'.repeat(15)}}
         action={<Action icon="sidebar" label="展开工作区" className={desk.workspaceToggle} data-open-workbench aria-expanded={false} />}>
         <ChatArea messages={[{id:'example-user',role:'user',content:'生成页面'},
           {id:'example-answer',role:'assistant',content:generating?'':'已完成',isStreaming:generating,

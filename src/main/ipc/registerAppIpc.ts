@@ -21,6 +21,7 @@ import { testOpenAICompatibleApi } from "../openaiCompatible";
 import {
   getConversationMeta,
   listConversations,
+  firstUserText,
   loadConversationAsync,
   loadConversationPage,
   saveConversation,
@@ -193,6 +194,8 @@ export function registerAppIpcHandlers(): void {
   });
 
   ipcMain.handle("storage:page", (_event, id: string, before?: string, target?: string) => loadConversationPage(id, before, target));
+
+  ipcMain.handle("storage:first-user-text", (_event, id: string) => firstUserText(id));
 
   ipcMain.handle("storage:load", (_event, id: string) => {
     return loadConversationAsync(id);

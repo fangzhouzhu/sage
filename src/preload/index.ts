@@ -837,6 +837,7 @@ const api = {
     settings: (action: StorageAction): Promise<StorageInfo> => ipcRenderer.invoke("storage:settings", action),
     search: (query: string): Promise<{ results: ConversationSearchHit[]; hasMore: boolean }> => ipcRenderer.invoke('storage:search', query),
     list: (): Promise<ConvMeta[]> => ipcRenderer.invoke("storage:list"),
+    firstUserText: (id: string): Promise<string> => ipcRenderer.invoke("storage:first-user-text", id),
     load: (id: string): Promise<StoredMessage[]> =>
       ipcRenderer.invoke("storage:load", id),
     page: (id: string, before?: string, target?: string): Promise<{ messages: StoredMessage[]; hasOlder: boolean }> =>

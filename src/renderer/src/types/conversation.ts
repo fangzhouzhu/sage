@@ -97,10 +97,22 @@ export function createMessage(
   };
 }
 
+const titleLength = 24;
 export function generateTitle(firstMessage: string): string {
-  const maxLen = 24;
   const clean = firstMessage.trim().replace(/\n/g, " ");
-  return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+  return clean.length > titleLength ? `${clean.slice(0, titleLength)}...` : clean;
+}
+
+export function conversationTooltip(conv: Conversation) {
+  const { title } = conv
+  if (title.length !== titleLength + 3 || !title.endsWith('...')) return { title }
+  if (!conv.loaded || conv.historyBefore) return { title, 'data-title-chat': conv.id }
+  const first = conv.messages.find(message => message.role === 'user')
+  return { title: fullConversationTitle(title, first?.content ?? '') }
+}
+
+export function fullConversationTitle(title: string, text: string) {
+  return generateTitle(text) === title ? text.trim() : title
 }
 
 export function recordToolCall(message: Message, toolName: string, input: unknown): Message {

@@ -409,6 +409,30 @@ async function check(url, output) {
     await key('Escape', 27)
     assert.equal(await js('Boolean(document.querySelector("dialog[open]"))'), false)
   }
+  await js('window.mountTooltip()')
+  for (const theme of ['light', 'dark']) {
+    await js(`document.documentElement.dataset.theme="${theme}"`)
+    for (const selector of ['#recent-list button[data-title-chat]', '.conversation-header strong span:last-child']) {
+      await js(`document.querySelector('${selector}').scrollIntoView({block:'nearest'})`)
+      await settle()
+      await js(`document.querySelector('${selector}').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}))`)
+      await wait(600)
+      assert.equal(await js('document.querySelector("[role=tooltip]:popover-open")?.textContent'), await js('window.fullTitle'))
+      await key('Escape', 27)
+      assert.ok(await js('!document.querySelector("[role=tooltip]:popover-open")'))
+    }
+  }
+  await js(`window.fullTitle = window.fullTitle.repeat(40)
+    document.querySelector('#recent-list button[data-title-chat]').dispatchEvent(new PointerEvent('pointerover',{bubbles:true,pointerType:'mouse'}))`)
+  await wait(600)
+  assert.ok(await js(`(() => {
+    const tip = document.querySelector('[role=tooltip]:popover-open')
+    const rect = tip.getBoundingClientRect()
+    tip.scrollTop = tip.scrollHeight
+    return tip.scrollTop > 0 && rect.top >= 0 && rect.bottom <= innerHeight && getComputedStyle(tip).pointerEvents === 'auto'
+  })()`))
+  await settle()
+  assert.equal(await js('document.querySelector("[role=tooltip]:popover-open")?.textContent'), await js('window.fullTitle'))
   assert.deepEqual(errors, [])
   console.log('Navigation, keyboard and theme checks passed', output)
   app.exit(0)
@@ -424,15 +448,19 @@ try {
     import { Action } from '../src/renderer/src/components/Workbench'
     import desk from '../src/renderer/src/components/Workbench.module.css'
     import Sidebar from '../src/renderer/src/components/Sidebar'
+    import AppTooltip from '../src/renderer/src/components/AppTooltip'
+    import { generateTitle } from '../src/renderer/src/types/conversation'
     import Dialog from '../src/renderer/src/components/AppDialogProvider'
     import { ChatComposer, createComposerDraft } from '../src/renderer/src/components/InputBar'
     import styles from '../src/renderer/src/App.module.css'
     import '../src/renderer/src/styles/global.css'
     const projects = ['ai-agent', '项目名称随侧栏宽度自动渐隐显示测试', 'moneyBoom', 'test'].map(name => ({ id:name, name }))
-    const conversations = ['调整项目首页布局', '分析本周的测试报告', '整理文档', '导出会议纪要并汇总所有参会人的后续行动计划与完成时间'].map((title, id) => ({ title, id:String(id), updatedAt:-id }))
+    window.mountTooltip = () => { createRoot(document.body.appendChild(document.createElement('div'))).render(<AppTooltip />) }
+    window.fullTitle = '导出会议纪要并汇总所有参会人的后续行动计划与完成时间，分别列明各自负责的事项。'
+    const conversations = ['调整项目首页布局', '分析本周的测试报告', '整理文档', generateTitle(window.fullTitle)].map((title, id) => ({ title, id:String(id), updatedAt:-id }))
     conversations.push({ title:'梳理侧栏交互以及长标题选中时的显示效果与布局', id:'4', updatedAt:-4, projectId:'moneyBoom' })
     window.store = createComposerDraft()
-    window.electronAPI = { approvalMode: { getSettings: async () => ({ regular: 'full', task: 'ask' }) } }
+    window.electronAPI = { storage: {firstUserText: async id => id === '3' ? window.fullTitle : ''}, approvalMode: { getSettings: async () => ({ regular: 'full', task: 'ask' }) } }
     function TestSidebar() {
       const [streaming, setStreaming] = React.useState(true)
       const [activeId, setActiveId] = React.useState(null)
@@ -443,7 +471,7 @@ try {
     createRoot(document.getElementById('root')).render(<Dialog><div className={styles.app}>
       <TestSidebar />
       <div className={styles.main}>
-        <ProjectWorkbench project={projects[0]} conversationTitle="新对话"
+        <ProjectWorkbench project={projects[0]} conversation={{...conversations[3], loaded:true, messages:[{role:'user',content:window.fullTitle}]}}
           action={<Action icon="sidebar" label="展开工作区" className={desk.workspaceToggle} data-open-workbench />}>
           <ChatComposer welcome store={window.store} projects={projects} onSelectProject={() => {}} onNewProject={() => {}}
             ragFiles={[]} skills={[]} localModels={['glm-4.5-air']} onlineModelCandidates={[]}

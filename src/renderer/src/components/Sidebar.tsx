@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { Conversation } from '../types/conversation'
+import { conversationTooltip, type Conversation } from '../types/conversation'
 import type { Project, Task } from '../../../preload'
 import styles from './Sidebar.module.css'
 import AppIcon from './AppIcon'
@@ -299,7 +299,7 @@ const Sidebar: React.FC<Props> = ({
       <button
         key={conv.id}
         type="button"
-        title={conv.title}
+        {...conversationTooltip(conv)}
         className={`${styles.listItem} ${selected ? styles.active : ''}`}
         aria-current={selected ? 'page' : undefined}
         aria-haspopup="menu"

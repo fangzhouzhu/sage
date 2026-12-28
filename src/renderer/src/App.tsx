@@ -51,6 +51,7 @@ import {
   createMessage,
   failedReplyUpdate,
   generateTitle,
+  conversationTooltip,
   interruptedReplyContext,
   previousVersions,
   shouldReleaseDocuments,
@@ -2197,7 +2198,7 @@ const App: React.FC = () => {
   const chatContent = (
     <>
       {!activeProject && <div className={`${styles.topbar} conversation-header`}>
-        <span className={styles.convTitle}>{activeConversation?.title ?? '新对话'}</span>
+        <span className={styles.convTitle} {...(activeConversation && conversationTooltip(activeConversation))}>{activeConversation?.title ?? '新对话'}</span>
         {workspaceToggle}
       </div>}
 
@@ -2624,7 +2625,7 @@ const App: React.FC = () => {
           <DraftAction.Provider value={chatLoading ? null : appendBlockDraft}>
           <div className={desk.split}>
             <div className={desk.chat}>
-              {activeProject ? <ProjectWorkbench key={activeProject.id} project={activeProject} conversationTitle={activeConversation?.title} action={workspaceToggle}>{chatContent}</ProjectWorkbench> : chatContent}
+              {activeProject ? <ProjectWorkbench key={activeProject.id} project={activeProject} conversation={activeConversation} action={workspaceToggle}>{chatContent}</ProjectWorkbench> : chatContent}
             </div>
             {workbenchOpen && <Workbench
               key={JSON.stringify([activeId, activeProject?.root])}

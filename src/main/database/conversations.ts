@@ -214,6 +214,14 @@ export class ConversationStore {
     return row ? decode<ConvMeta>(row) : null
   }
 
+  firstUserText(id: string) {
+    checkId(id)
+    const row = this.db.prepare(`SELECT json_extract(payload, '$.content') AS content
+      FROM messages WHERE chat=? AND json_extract(payload, '$.role')='user'
+      ORDER BY seq LIMIT 1`).get(id) as { content: unknown } | undefined
+    return typeof row?.content === 'string' ? row.content : ''
+  }
+
   load(id: string) {
     checkId(id)
     return this.db.prepare('SELECT payload FROM messages WHERE chat=? ORDER BY seq').all(id).map(row => unpackImages(this.root, decode<StoredMessage>(row)))
