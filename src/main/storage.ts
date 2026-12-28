@@ -91,6 +91,7 @@ export interface BackupSnapshot {
 export interface ConvMeta {
   id: string;
   title: string;
+  titleSource?: 'ai' | 'manual';
   modelSelection?: import('../shared/conversationModel').ConversationModel;
   agentProfileId: string | null;
   projectId?: string | null;

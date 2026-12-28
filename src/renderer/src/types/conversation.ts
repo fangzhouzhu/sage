@@ -53,6 +53,7 @@ export interface Message {
 export interface ConvMeta {
   id: string;
   title: string;
+  titleSource?: 'ai' | 'manual';
   modelSelection?: import('../../../shared/conversationModel').ConversationModel;
   agentProfileId: string | null;
   knowledgeBaseId?: string | null;
@@ -104,8 +105,12 @@ export function generateTitle(firstMessage: string): string {
 }
 
 export function conversationTooltip(conv: Conversation) {
+  return { 'data-conversation-tooltip': '', ...conversationTitleProps(conv) }
+}
+
+function conversationTitleProps(conv: Conversation) {
   const { title } = conv
-  if (title.length !== titleLength + 3 || !title.endsWith('...')) return { title }
+  if (conv.titleSource || title.length !== titleLength + 3 || !title.endsWith('...')) return { title }
   if (!conv.loaded || conv.historyBefore) return { title, 'data-title-chat': conv.id }
   const first = conv.messages.find(message => message.role === 'user')
   return { title: fullConversationTitle(title, first?.content ?? '') }
@@ -113,6 +118,13 @@ export function conversationTooltip(conv: Conversation) {
 
 export function fullConversationTitle(title: string, text: string) {
   return generateTitle(text) === title ? text.trim() : title
+}
+
+export function canSummarizeTitle(conv: Conversation, prompt: Message) {
+  if (conv.historyBefore || conv.titleSource === 'manual') return false
+  const first = conv.messages.find(message => message.role === 'user')
+  return first?.id === prompt.id && first.content === prompt.content &&
+    (conv.titleSource === 'ai' || conv.title === generateTitle(prompt.content))
 }
 
 export function recordToolCall(message: Message, toolName: string, input: unknown): Message {

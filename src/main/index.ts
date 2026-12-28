@@ -11,6 +11,7 @@ import { modelReview } from './runtime/modelReview';
 import { scheduleCommand } from './runtime/codingSchedules';
 import { managePlugin, activePlugin } from './runtime/plugins';
 import { chatWithProjectAgent } from './projectAgent';
+import { summarizeConversation } from './conversationTitle';
 import { actionCommand, projectAction } from './runtime/projectActions';
 import { configureBudget, costReport } from './runtime/projectBudget';
 import { connection, probeModel } from './runtime/modelGateway';
@@ -905,6 +906,8 @@ function createWindow(): void {
     mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
 }
+
+ipcMain.handle('chat:summarize-title', (_event, id: string) => summarizeConversation(id));
 
 // IPC: 发送消息（流式）
 ipcMain.handle(

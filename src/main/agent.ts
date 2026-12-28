@@ -1479,11 +1479,11 @@ export async function chatWithRag(
   return streamFromOllamaApi(route.model, messages.map(toOllamaMessage), onToken, signal);
 }
 
-export async function draftWithChatModel(systemPrompt: string, request: string, signal: AbortSignal): Promise<string> {
+export async function draftWithChatModel(systemPrompt: string, request: string, signal: AbortSignal, maxTokens = 4096): Promise<string> {
   const model = getChatModel();
   if (getChatProvider() === 'openai-compatible') {
     const reply = await invokeOpenAICompatibleChat({
-      settings: getOnlineSettings(), model, signal, maxTokens: 4096, thinkingLevel: onlineThinkingLevel(model),
+      settings: getOnlineSettings(), model, signal, maxTokens, thinkingLevel: onlineThinkingLevel(model),
       messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: request }],
     });
     if (reply.finishReason === 'length') throw new Error('草稿超出模型输出长度，请缩短需求后重试。');

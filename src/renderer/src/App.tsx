@@ -52,6 +52,7 @@ import {
   failedReplyUpdate,
   generateTitle,
   conversationTooltip,
+  canSummarizeTitle,
   interruptedReplyContext,
   previousVersions,
   shouldReleaseDocuments,
@@ -717,6 +718,7 @@ const App: React.FC = () => {
     const meta: ConvMeta = {
       id: conv.id,
       title: conv.title,
+      titleSource: conv.titleSource,
       modelSelection: conv.modelSelection,
       agentProfileId: conv.agentProfileId,
       knowledgeBaseId: conv.knowledgeBaseId,
@@ -970,6 +972,17 @@ const App: React.FC = () => {
     [activeId, conversations, resetAttachments, isConversationLoading]
   )
 
+  const summarizeTitle = useCallback(async (id: string, prompt: Message) => {
+    const title = await window.electronAPI.storage.summarizeTitle(id).catch(() => null)
+    if (!title) return
+    setConversations(prev => prev.map(conv => {
+      if (conv.id !== id || conv.titleSource || !canSummarizeTitle(conv, prompt)) return conv
+      const updated: Conversation = { ...conv, title, titleSource: 'ai' }
+      void persistConversation(updated, true).catch(() => {})
+      return updated
+    }))
+  }, [persistConversation])
+
   const handleRenameConversation = useCallback(async (id: string, title: string) => {
     const nextTitle = title.trim()
     if (!nextTitle) return
@@ -980,6 +993,7 @@ const App: React.FC = () => {
     const updatedConversation: Conversation = {
       ...currentConversation,
       title: nextTitle,
+      titleSource: 'manual',
       updatedAt: Date.now(),
     }
 
@@ -992,6 +1006,7 @@ const App: React.FC = () => {
     await window.electronAPI.storage.updateMeta({
       id: updatedConversation.id,
       title: updatedConversation.title,
+      titleSource: updatedConversation.titleSource,
       modelSelection: updatedConversation.modelSelection,
       agentProfileId: updatedConversation.agentProfileId,
       knowledgeBaseId: updatedConversation.knowledgeBaseId,
@@ -1382,10 +1397,9 @@ const App: React.FC = () => {
       if (userIndex < 0) return
 
       // 更新消息内容
-      const nextTitle =
-        !targetConv.historyBefore && targetConv.messages.find((m) => m.role === 'user')?.id === messageId
-          ? generateTitle(content)
-          : targetConv.title
+      const refreshTitle = content !== targetConv.messages[userIndex].content &&
+        canSummarizeTitle(targetConv, targetConv.messages[userIndex])
+      const titleChange = refreshTitle ? { title: generateTitle(content), titleSource: undefined } : {}
 
       // 截断到这条 user 消息（保留之前的上下文），删掉之后的所有回复
       const baseMessages = targetConv.messages.slice(0, userIndex)
@@ -1400,7 +1414,7 @@ const App: React.FC = () => {
         setConversations((prev) =>
           prev.map((c) =>
             c.id === convId
-              ? { ...c, title: nextTitle, messages: c.messages.map((m) => (m.id === messageId ? { ...m, content } : m)), updatedAt: Date.now() }
+              ? { ...c, messages: c.messages.map((m) => (m.id === messageId ? { ...m, content } : m)), updatedAt: Date.now() }
               : c
           )
         )
@@ -1438,7 +1452,7 @@ const App: React.FC = () => {
       setConversations((prev) =>
         prev.map((c) =>
           c.id === convId
-            ? { ...c, title: nextTitle, messages: updatedMessages, updatedAt: Date.now() }
+            ? { ...c, ...titleChange, messages: updatedMessages, updatedAt: Date.now() }
             : c
         )
       )
@@ -1559,7 +1573,7 @@ const App: React.FC = () => {
       try {
         const earlier = targetConv.historyBefore ? await readEarlierMessages(targetConv) : []
         history.unshift(...modelHistory(earlier, targetRagContextId))
-        await persistConversation({ ...targetConv, title: nextTitle, messages: updatedMessages })
+        await persistConversation({ ...targetConv, ...titleChange, messages: updatedMessages })
         const activeAgent = targetConv.agentProfileId ? agents.find((a) => a.id === targetConv.agentProfileId) : null
         // chat:send 会等整轮回复结束。请求发出后即可退出编辑，回复仍由上面的监听器处理。
         void window.electronAPI.sendMessage(
@@ -1571,12 +1585,13 @@ const App: React.FC = () => {
           editedUserMsg.attachments ?? [],
           buildKnowledgeOptions(activeAgent ?? null),
         ).catch(failSend)
+        if (refreshTitle) void summarizeTitle(convId, editedUserMsg)
       } catch (error) {
         failSend(error)
         return false
       }
     },
-    [confirm, activeId, conversations, agents, persistConversation, isConversationLoading, markConversationLoading, clearConversationLoading, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, readEarlierMessages, buildKnowledgeOptions]
+    [confirm, activeId, conversations, agents, persistConversation, summarizeTitle, isConversationLoading, markConversationLoading, clearConversationLoading, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, readEarlierMessages, buildKnowledgeOptions]
   )
 
   const handleRegenerateMessage = useCallback(
@@ -1880,6 +1895,7 @@ const App: React.FC = () => {
             conversation.id === convId ? updatedConversation : conversation
           ))
           persistConversation(updatedConversation)
+          if (isFirstMsg) void summarizeTitle(convId, userMsg)
         } catch (error) {
           const errorText = error instanceof Error ? error.message : '任务创建失败'
           const errorMessage: Message = {
@@ -2092,7 +2108,7 @@ const App: React.FC = () => {
         const earlier = targetConv.historyBefore ? await readEarlierMessages(targetConv) : []
         history.unshift(...modelHistory(earlier, activeRagContextId))
         await persistConversation({ ...targetConv, title: newTitle, messages: [...targetConv.messages, userMsg] })
-        await window.electronAPI.sendMessage(
+        const reply = window.electronAPI.sendMessage(
           history,
           text,
           convId,
@@ -2107,6 +2123,8 @@ const App: React.FC = () => {
           undefined,
           skillId,
         )
+        if (isFirstMsg) void summarizeTitle(convId, userMsg)
+        await reply
       } catch (error) {
         finalize({
           content: `错误：${error instanceof Error ? error.message : '发送失败'}`,
@@ -2114,7 +2132,7 @@ const App: React.FC = () => {
         })
       }
     },
-    [pendingModel, modelConfig, keepDocuments, resetAttachments, agents, buildKnowledgeOptions, isRagProcessing, activeId, conversations, ragContextId, pendingProjectId, pendingKnowledgeBaseId, persistConversation, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, isConversationLoading, markConversationLoading, clearConversationLoading]
+    [pendingModel, modelConfig, keepDocuments, resetAttachments, agents, buildKnowledgeOptions, isRagProcessing, activeId, conversations, ragContextId, pendingProjectId, pendingKnowledgeBaseId, persistConversation, summarizeTitle, enqueueToken, flushAllQueuedTokens, resetTokenBuffer, isConversationLoading, markConversationLoading, clearConversationLoading]
   )
 
   const selectProject = async (id: string | null) => {

@@ -429,7 +429,7 @@ async function check(url, output) {
     const tip = document.querySelector('[role=tooltip]:popover-open')
     const rect = tip.getBoundingClientRect()
     tip.scrollTop = tip.scrollHeight
-    return tip.scrollTop > 0 && rect.top >= 0 && rect.bottom <= innerHeight && getComputedStyle(tip).pointerEvents === 'auto'
+    return tip.scrollTop > 0 && rect.height <= 240 && rect.top >= 0 && rect.bottom <= innerHeight && getComputedStyle(tip).pointerEvents === 'auto'
   })()`))
   await settle()
   assert.equal(await js('document.querySelector("[role=tooltip]:popover-open")?.textContent'), await js('window.fullTitle'))

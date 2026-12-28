@@ -50,13 +50,14 @@ export default function AppTooltip() {
         const above = rect.top - 8
         const below = innerHeight - rect.bottom - 8
         const available = Math.max(above, below)
-        tooltip.style.maxHeight = available + 'px'
+        const maxHeight = candidate.hasAttribute('data-conversation-tooltip') ? Math.min(240, available) : available
+        tooltip.style.maxHeight = maxHeight + 'px'
         tooltip.scrollTop = 0
         const scrollable = tooltip.scrollHeight > tooltip.clientHeight
         tooltip.style.pointerEvents = scrollable ? 'auto' : 'none'
         const { width, height } = tooltip.getBoundingClientRect()
         const left = Math.max(8, Math.min(rect.left + (rect.width - width) / 2, innerWidth - width - 8))
-        const gap = height + 8 <= available ? 8 : 0
+        const gap = !scrollable && height + 8 <= available ? 8 : 0
         const top = height + gap <= below ? rect.bottom + gap : rect.top - height - gap
         tooltip.style.transform = 'translate(' + Math.round(left) + 'px, ' + Math.round(top) + 'px)'
       }, delay)

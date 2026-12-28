@@ -34,6 +34,7 @@ export type DocumentAttachment = {
 export type ConvMeta = {
   id: string;
   title: string;
+  titleSource?: 'ai' | 'manual';
   modelSelection?: import('../shared/conversationModel').ConversationModel;
   agentProfileId: string | null;
   projectId?: string | null;
@@ -832,6 +833,7 @@ const api = {
   },
 
   storage: {
+    summarizeTitle: (id: string): Promise<string | null> => ipcRenderer.invoke('chat:summarize-title', id),
     exportChats: (format: import('../shared/storageSettings').ChatExportFormat, conversationId?: string): Promise<{ filePath: string; count: number } | null> =>
       ipcRenderer.invoke('storage:export-chats', format, conversationId),
     settings: (action: StorageAction): Promise<StorageInfo> => ipcRenderer.invoke("storage:settings", action),
