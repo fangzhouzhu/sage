@@ -62,8 +62,8 @@ export type StoredMessage = {
   attachments?: ImageAttachment[];
   documentAttachments?: DocumentAttachment[];
   task?: Task;
-  toolCalls?: { toolName: string; input: unknown }[];
-  toolResults?: { toolName: string; result: string }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolResults?: { callId?: string; toolName: string; result: string }[];
   fileChanges?: CodeChange[];
   modelInfo?: ModelRouteInfo;
   ragContextId?: string;
@@ -106,12 +106,14 @@ export type ChatTokenEvent = {
 };
 
 export type ChatToolCallEvent = {
+  callId?: string;
   conversationId: string;
   toolName: string;
   input: unknown;
 };
 
 export type ChatToolResultEvent = {
+  callId?: string;
   conversationId: string;
   toolName: string;
   result: string;
@@ -427,8 +429,8 @@ export type WechatBotMessage = {
   text: string;
   status: "received" | "sent" | "error";
   source?: "wechat" | "panel" | "system";
-  toolCalls?: { toolName: string; input: unknown }[];
-  toolResults?: { toolName: string; result: string }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolResults?: { callId?: string; toolName: string; result: string }[];
   modelInfo?: ModelRouteInfo;
   durationMs?: number;
   isStreaming?: boolean;
@@ -499,6 +501,12 @@ const api = {
   memory: {
     get: (projectId?: string): Promise<import('../shared/memory').MemorySettings> => ipcRenderer.invoke('memory:get', projectId),
     save: (projectId: string | undefined, settings: import('../shared/memory').MemorySettings): Promise<import('../shared/memory').MemorySettings> => ipcRenderer.invoke('memory:save', projectId, settings),
+  },
+  setWindowZoom: (percent: number) => ipcRenderer.send('window:set-zoom', percent),
+  onWindowZoom: (callback: (percent: number) => void) => {
+    const handler = (_event: unknown, percent: number) => callback(percent)
+    ipcRenderer.on('window:zoom-changed', handler)
+    return () => { ipcRenderer.removeListener('window:zoom-changed', handler) }
   },
   setWindowTheme: (theme: import('../shared/appearance').ColorMode, palette: import('../shared/appearance').AppearancePalette): void =>
     ipcRenderer.send("window:set-theme", theme, palette),
@@ -887,6 +895,9 @@ const api = {
     },
   },
 
+  siteIcon: (origin: string): Promise<string | null> => ipcRenderer.invoke('workbench:site-icon', origin),
+  previewLink: (address: string): Promise<{ title: string; image: string } | null> =>
+    ipcRenderer.invoke('workbench:link-preview', address),
   openPath: (filePath: string): Promise<string | null> =>
     ipcRenderer.invoke("shell:openPath", filePath),
   previewDeck: (path:string,index:number): Promise<import('../shared/presentation').Preview> => ipcRenderer.invoke('deck:preview',path,index),

@@ -462,7 +462,7 @@ app.whenReady().then(async () => {
     await mode('chat-search')
     await click('正在整理工具结果')
     await paint()
-    await click('联网搜索')
+    await click('搜索失败')
     await paint()
     assert.ok(await visible('提供原文链接'))
     for (let i = 0; i < 20 && !await visible('查看更多输出'); i++) await paint()

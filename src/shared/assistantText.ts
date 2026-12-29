@@ -23,28 +23,56 @@ export function stripPendingTag(text: string, tags: string[]): string {
   return tags.some(tag => tag.startsWith(tail) && tag !== tail) ? text.slice(0, start) : text
 }
 
+// Retain only a possible split delimiter. Never rescan the accumulated answer
+// or keep the hidden payload. Filter reasoning first, even inside a tool call.
+function hideBlocks(open: string, close: string, stripOrphanClose = false) {
+  const tags = stripOrphanClose ? [open, close] : [open]
+  let pending = ''
+  let hidden = false
+  return (chunk: string, final = false) => {
+    const input = pending + chunk
+    pending = ''
+    if (!input.includes('<')) return hidden ? '' : input
+
+    let result = ''
+    let start = 0
+    for (let i = input.indexOf('<'); i >= 0; i = input.indexOf('<', start)) {
+      if (!hidden) result += input.slice(start, i)
+      const candidates = hidden ? [close] : tags
+      const marker = input.slice(i, i + close.length).toLowerCase()
+      const tag = candidates.find(candidate => marker.startsWith(candidate))
+      if (tag) {
+        hidden = tag === open
+        start = i + tag.length
+      } else if (!final && candidates.some(candidate => candidate.startsWith(marker))) {
+        pending = input.slice(i)
+        return result
+      } else {
+        if (!hidden) result += '<'
+        start = i + 1
+      }
+    }
+    return hidden ? result : result + input.slice(start)
+  }
+}
+
 export function createAssistantTextStream(onToken: (token: string) => void) {
-  const tags = ['<think>', '</think>', '<tool_call>']
-  let raw = ''
-  let delivered = 0
-  const publish = (final: boolean, truncated = false) => {
-    const visible = stripPrivateReasoning(final && !truncated ? raw : stripPendingTag(raw, tags))
-      .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, '')
-    const answer = truncated ? markTruncatedReply(visible) : visible
-    if (answer.length > delivered) onToken(answer.slice(delivered))
-    delivered = answer.length
-    return answer
+  const reasoning = hideBlocks('<think>', '</think>', true)
+  const tools = hideBlocks('<tool_call>', '</tool_call>')
+  let answer = ''
+  function publish(text: string) {
+    if (!text) return
+    answer += text
+    onToken(text)
   }
   return {
-    visible() {
-      return stripPrivateReasoning(stripPendingTag(raw,tags)).replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi,'')
-    },
+    visible: () => answer,
     append(chunk: string) {
-      raw += chunk
-      publish(false)
+      publish(tools(reasoning(chunk)))
     },
     finish(truncated = false) {
-      return publish(true, truncated)
+      publish(truncated ? markTruncatedReply('') : tools(reasoning('', true), true))
+      return answer
     },
   }
 }

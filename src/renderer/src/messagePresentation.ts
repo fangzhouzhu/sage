@@ -7,8 +7,6 @@ export function stripToolMarkup(text: string): string {
     .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, ' ')
     .replace(/<arg_key>[\s\S]*?(?:<\/arg_key>|$)/gi, ' ')
     .replace(/<arg_value>[\s\S]*?(?:<\/arg_value>|$)/gi, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
 }
 
 export function replyDuration(message: Message) {
@@ -33,7 +31,7 @@ export function readResultContent(result: string): string {
 
 export function toolRunState(result: string | undefined, streaming: boolean) {
   if (result === undefined) return streaming ? 'pending' : 'missing'
-  const firstLine = result.trim().split('\n')[0]
+  const firstLine = result.trimStart().split('\n', 1)[0]
   if (/^(已取消|用户取消|cancelled\b|canceled\b)/i.test(firstLine)) return 'cancelled'
   if (/^(错误|拒绝|未授权|不允许|禁止|工具参数无效|error\b|failed\b)|^[^:：]{0,32}失败[:：]/i.test(firstLine)) return 'failed'
   return 'returned'
@@ -51,13 +49,17 @@ export function toolTarget(input: unknown): string {
 // Results may arrive without an earlier tool returning (abort/error). Pair by
 // tool name and occurrence so another tool's output never appears under a call.
 export function pairToolRuns(calls: NonNullable<Message['toolCalls']>, results: NonNullable<Message['toolResults']>) {
+  // Parallel web reads may finish out of order. Keep the occurrence-based
+  // queue for historical messages and tools with no correlation ID.
+  const key = (item: { toolName: string; callId?: string }) =>
+    item.callId ? item.toolName + ':' + item.callId : item.toolName
   const pending = new Map<string, string[]>()
   for (const result of results) {
-    const queue = pending.get(result.toolName) ?? []
+    const queue = pending.get(key(result)) ?? []
     queue.push(result.result)
-    pending.set(result.toolName, queue)
+    pending.set(key(result), queue)
   }
-  return calls.map(call => ({ ...call, result: pending.get(call.toolName)?.shift() }))
+  return calls.map(call => ({ ...call, result: pending.get(key(call))?.shift() }))
 }
 
 type ToolRun = ReturnType<typeof pairToolRuns>[number]

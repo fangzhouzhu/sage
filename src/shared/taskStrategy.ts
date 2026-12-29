@@ -8,6 +8,7 @@ export type TaskStrategy = {
   minSources: number;
   minHosts: number;
   requireOfficialSource: boolean;
+  githubDailyTop?: number;
   timeSensitive: boolean;
   asOf: string;
   timeScope: string;
@@ -17,6 +18,7 @@ export type TaskEvidence = {
   url: string; title: string; host: string; excerpt: string; fetchedAt: number;
   authority: 'official-candidate' | 'unclassified';
   publicationDate: null; // A successful fetch does not prove publication date or factual correctness.
+  rankedRepos?: string[];
   images?: Array<{ url: string; alt: string; sourceUrl: string }>;
 };
 

@@ -327,3 +327,102 @@ test('real runner corrects a malformed answer without replaying collection',asyn
   assert.equal(requests.length,3)
   assert.equal(requests.at(-1).tools,undefined)
 })
+
+const dailyPrompt = '汇总github每日的排行榜信息\n简单总结前10名和介绍它的功能'
+const dailyUrl = 'https://github.com/trending?since=daily'
+const dailyCards = Array.from({length: 11}, (_, i) => `<article class="Box-row">
+  <a href="/login">Star</a>
+  <h2><a href="/demo/repo-${i + 1}"><svg></svg>demo / repo-${i + 1}</a></h2>
+  ${i === 3 ? '' : '<p>A &amp; B ' + 'long description '.repeat(30) + '</p>'}
+  <span itemprop="programmingLanguage">TypeScript</span>
+  <a href="/demo/repo-${i + 1}/stargazers"><svg></svg>1,234</a>
+  <a href="/demo/repo-${i + 1}/forks">88</a>
+  <span>42 stars today</span></article>`)
+async function dailyPage(cards = dailyCards, maxLength = 4000, url = dailyUrl) {
+  const html = '<title>GitHub Trending</title><main><nav>' + 'Language: Any '.repeat(1000) +
+    '</nav><script>' + dailyCards[0] + '</script>' + cards.join('') + '</main>'
+  const { fetchUrlTool } = createTsLoader({
+    '../runtime/toolContext': { fetchWithToolSignal: async () => new Response(html) },
+  })('src/main/tools/webTools.ts')
+  return fetchUrlTool.invoke({url, maxLength})
+}
+
+test('GitHub daily reads ordered cards before the language menus can exhaust the tool budget', async () => {
+  const strategy = resolve(dailyPrompt)
+  for (const limit of [4000, 5800, 12000]) {
+    const page = await dailyPage(dailyCards, limit)
+    assert.doesNotMatch(page, /Language: Any|login|<svg>/)
+    assert.match(page, /1\. demo\/repo-1 \| TypeScript \| 1,234 stars \| \+42 today \| A & B/)
+    assert.match(page, /4\. demo\/repo-4 .*未提供简介/)
+    const item = collect(page.slice(0, 10000), strategy)
+    assert.deepEqual([...item.rankedRepos], dailyCards.map((_, i) => 'demo/repo-' + (i + 1)))
+  }
+  const short = await dailyPage(dailyCards, 500)
+  assert.match(short, /内容已截断/)
+  assert.ok(evaluate(strategy, [collect(short, strategy)]).length)
+  for (const cards of [[], [dailyCards[0], dailyCards[0]], [dailyCards[0], '<article class="Box-row">broken</article>', dailyCards[2]]]) {
+    assert.match(await dailyPage(cards), /^网页抓取失败/)
+  }
+  for (const url of ['https://github.com.evil.invalid/trending', 'https://github.com/trending?since=weekly', 'https://github.com/trending/go']) {
+    assert.match(await dailyPage(dailyCards, 4000, url), /Language: Any/)
+  }
+})
+
+test('daily ranking policy rejects unrelated evidence, missing projects and wrong order', async () => {
+  const policy = resolve(dailyPrompt)
+  assert.ok(policy.evidenceRequired && policy.timeSensitive)
+  assert.equal(policy.githubDailyTop, 10)
+  for (const text of ['GitHub 今日发行榜前10', 'Github Python每日排行榜前10', '不要联网，GitHub 每日排行榜前10', 'GitHub 每日排行榜前10 对比上周', 'GitHub 2025年每日排行榜前10']) {
+    assert.equal(resolve(text).githubDailyTop, undefined)
+  }
+  const source = collect(await dailyPage(), policy)
+  const repos = source.rankedRepos.slice(0, 10)
+  const answer = names => names.join('\n') + '\n' + dailyUrl
+  assert.ok(evaluate(policy, [source], '榜单未核实 ' + dailyUrl).length)
+  assert.ok(evaluate(policy, [source], answer(repos.slice(0, 9))).length)
+  assert.ok(evaluate(policy, [source], answer([...repos].reverse())).length)
+  assert.ok(evaluate(policy, [collect(page(dailyUrl),policy)], answer(repos)).length)
+  const unrelated = collect(page('https://example.org/other'), policy)
+  assert.ok(evaluate(policy, [source, unrelated], answer(repos).replace(dailyUrl, unrelated.url)).length)
+  assert.ok(evaluate(policy, [source], answer(repos) + ' https://invented.invalid').length)
+  assert.equal(evaluate(policy, [source], answer(repos)).length, 0)
+})
+
+test('daily GitHub request reads the official source first and repairs a missing entry', async t => {
+  const result = await dailyPage()
+  const rows = Array.from({length:10}, (_, i) => (i+1) + '. demo/repo-' + (i+1) + ' 用于示例展示')
+  const {task,executed,requests} = await runScenario(t, dailyPrompt, n => ({
+    content: n === 1 ? 'TASK_MODE: research\n核对榜单并总结' :
+      rows.slice(0, n === 2 ? 9 : 10).join('\n') + '\n' + dailyUrl, toolCalls: [],
+  }), () => result)
+  assert.equal(task.status, 'completed')
+  assert.equal(task.verification.passed, true)
+  assert.equal(executed.length, 1)
+  assert.equal(executed[0][0], 'fetch_url')
+  assert.equal(executed[0][1].url, dailyUrl)
+  assert.equal(executed[0][1].publicOnly, true)
+  assert.match(requests[1].messages.at(-1).content, /10\. demo\/repo-10/)
+  assert.match(requests[2].messages.at(-1).content, /repo-10/)
+  assert.match(task.result, /repo-10 用于示例展示/)
+})
+
+test('official daily fetch retries a reset once with the same deadline, never after cancellation or HTTP errors', async () => {
+  for (const mode of ['recover','reset','abort','http']) {
+    const controller = new AbortController()
+    const signals = []
+    const { fetchUrlTool } = createTsLoader({
+      '../runtime/toolContext': { currentToolSignal: () => controller.signal },
+      '../runtime/reportImageRequest': { requestReportImage: async (_url, _headers, signal) => {
+        signals.push(signal)
+        if (mode === 'abort') controller.abort()
+        if (mode === 'http') return new Response('', {status: 429})
+        if (mode === 'recover' && signals.length === 2) return new Response(dailyCards.join(''))
+        throw Object.assign(new Error('read ECONNRESET'), {code: 'ECONNRESET'})
+      } },
+    })('src/main/tools/webTools.ts')
+    const result = await fetchUrlTool.invoke({url: dailyUrl, publicOnly:true})
+    assert.equal(signals.length, ['abort','http'].includes(mode) ? 1 : 2)
+    assert.equal(new Set(signals).size, 1)
+    assert.match(result, mode === 'recover' ? /10\. demo\/repo-10/ : /^网页抓取失败/)
+  }
+})

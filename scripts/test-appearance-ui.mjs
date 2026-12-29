@@ -12,6 +12,10 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-appearance-ui-'))
 const fixture = path.join(root, 'scripts', `.appearance-${process.pid}.tsx`)
 const html = path.join(root, `.appearance-${process.pid}.html`)
 const runner = path.join(output, 'check.cjs')
+const ts = require('typescript')
+fs.writeFileSync(path.join(output, 'preload.cjs'), ts.transpileModule(fs.readFileSync('src/preload/index.ts', 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText)
 fs.writeFileSync(html, `<html lang="zh-CN"><meta charset="UTF-8"><div id="root"></div><script type="module" src="/scripts/${path.basename(fixture)}"></script></html>`)
 fs.writeFileSync(fixture, `
   import React from 'react'
@@ -99,8 +103,11 @@ async function check(url) {
   app.setPath('userData', path.join(__dirname, 'profile'))
   await app.whenReady()
   const timeout = setTimeout(() => { console.error('Appearance UI timeout'); app.exit(1) }, 100000)
-  const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } })
+  const win = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false, preload: path.join(__dirname, 'preload.cjs') } })
   const web = win.webContents
+  const { createTsLoader } = await import(require('node:url').pathToFileURL(path.resolve('scripts/lib/load-typescript.mjs')).href)
+  const { bindWindowZoom } = createTsLoader()('src/main/runtime/windowZoom.ts')
+  bindWindowZoom(web, () => {})
   const run = code => web.executeJavaScript(code)
   const settle = () => new Promise(resolve => setTimeout(resolve, 100))
   const load = async () => {
@@ -128,6 +135,13 @@ async function check(url) {
     await settle()
   }
   await load()
+  if (process.argv.includes('--check-restart')) {
+    await settle()
+    assert.equal(Math.round(web.getZoomFactor() * 100), 110)
+    assert.equal(await run('document.getElementById("appearance-zoom").textContent.trim()'), '110%')
+    clearTimeout(timeout)
+    return app.exit(0)
+  }
   const systemFont = await run('getComputedStyle(document.body).fontFamily')
   assert.match(systemFont, /^"Noto Sans SC Variable"/)
   assert.equal(await run('getComputedStyle(document.body).fontWeight'), '450')
@@ -177,6 +191,35 @@ async function check(url) {
   await load()
   assert.equal(await read('appearance-accent'), '#314159')
   assert.equal(await read('ui-color-body'), '#111111')
+  const checkZoom = async percent => {
+    await settle()
+    assert.equal(Math.round(web.getZoomFactor() * 100), percent)
+    assert.equal(await run('document.getElementById("appearance-zoom").textContent.trim()'), percent + '%')
+    assert.equal(await run('JSON.parse(localStorage.getItem("sage-appearance")).zoomPercent'), percent)
+  }
+  await run('document.getElementById("appearance-zoom").focus()')
+  await press('Enter', 13)
+  await press('ArrowDown', 40)
+  await press('Enter', 13)
+  await checkZoom(110)
+  const zoomKey = keyCode => {
+    web.focus()
+    for (const type of ['keyDown', 'keyUp']) web.sendInputEvent({ type, keyCode, modifiers: ['control'] })
+  }
+  zoomKey('=')
+  await checkZoom(120)
+  await run('window.electronAPI.setWindowZoom(999)')
+  await checkZoom(120)
+  await load()
+  await checkZoom(120)
+  await click('#reset-appearance')
+  await checkZoom(100)
+  await click('#undo-appearance')
+  await checkZoom(120)
+  zoomKey('0')
+  await checkZoom(100)
+  await load()
+  await checkZoom(100)
   const size = '#appearance-uiFontSize'
   assert.equal(await read('ui-font-size'), '14px')
   for (const [value, expected] of [[12, 12], [11, 12], [16, 16], [17, 16]]) {
@@ -321,7 +364,7 @@ async function check(url) {
           : (dark ? 'rgb(83, 99, 114)' : 'rgb(202, 212, 223)')
         const hover = highContrast ? idle : (dark ? 'rgb(112, 130, 148)' : 'rgb(171, 184, 198)')
         const accent = await run('getComputedStyle(document.querySelector("button.ui-btn-primary")).backgroundColor')
-        for (const selector of ['#settings-search', '#appearance-uiFontSize', '#appearance-font']) {
+        for (const selector of ['#settings-search', '#appearance-uiFontSize', '#appearance-font', '#appearance-zoom']) {
           const {nodeId} = await web.debugger.sendCommand('DOM.querySelector', {nodeId:root.nodeId, selector})
           for (const [forcedPseudoClasses, expected] of [[[], idle], [['hover'], hover], [['hover','focus'], accent], [['focus','focus-visible'], accent]]) {
             await web.debugger.sendCommand('CSS.forcePseudoState', {nodeId, forcedPseudoClasses})
@@ -360,6 +403,9 @@ async function check(url) {
   assert.equal(await run('getComputedStyle(document.querySelector("button.ui-btn-primary")).outlineStyle'), 'solid')
   await emulate([])
   web.debugger.detach()
+  await run('window.changeAppearance({zoomPercent: 110})')
+  await checkZoom(110)
+  web.session.flushStorageData()
   clearTimeout(timeout)
   app.exit(0)
 }
@@ -370,8 +416,14 @@ try {
   const url = `http://127.0.0.1:${server.httpServer.address().port}/${path.basename(html)}`
   fs.writeFileSync(runner, `(${check})(${JSON.stringify(url)}).catch(error => {console.error(error);require('electron').app.exit(1)})`)
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE
-  const code = await new Promise((resolve, reject) => { const child = spawn(require('electron'), [runner], { env, windowsHide: true, stdio: 'inherit' }); child.on('error', reject); child.on('exit', resolve) })
-  assert.equal(code, 0, 'Appearance UI verification failed')
+  for (const args of [[], ['--check-restart']]) {
+    const code = await new Promise((resolve, reject) => {
+      const child = spawn(require('electron'), [runner, ...args], { env, windowsHide: true, stdio: 'inherit' })
+      child.on('error', reject)
+      child.on('exit', resolve)
+    })
+    assert.equal(code, 0, 'Appearance UI verification failed ' + args.join(' '))
+  }
   console.log(`Screenshots: ${output}`)
 } finally {
   await server.close()

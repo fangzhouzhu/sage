@@ -107,7 +107,7 @@ class TaskProcess {
           break;
         case 'acceptPlan': {
           const plan = await host.acceptPlan(args[0]);
-          data = { plan, system: host.system(), limits: host.limits(), evidence: host.needsEvidence?.() };
+          data = { plan, system: host.system(), limits: host.limits(), evidence: host.needsEvidence?.(), initialCalls: host.initialCalls?.() };
           break;
         }
         case 'event': await host.event(args[0],args[1],args[2]); break;

@@ -140,15 +140,6 @@ const ChatArea: React.FC<Props> = ({
     return true
   }, [updateScrollState])
 
-  // Batched Markdown can change height between message updates.
-  const usedTools = Boolean(messages.at(-1)?.toolCalls?.length)
-  const followStream = useCallback(() => {
-    const container = scrollRef.current
-    if (!container || !isNearBottomRef.current || jumpTarget || readingDetails()) return
-    if (usedTools && keepAnswerStart(container)) return
-    container.scrollTop = container.scrollHeight
-  }, [jumpTarget, readingDetails, keepAnswerStart, usedTools])
-
   const rememberAnchor = useCallback(() => {
     const container = scrollRef.current
     if (!container) return
@@ -240,7 +231,11 @@ const ChatArea: React.FC<Props> = ({
       })
     } else if (isNearBottomRef.current && !readingDetails()) {
       const container = scrollRef.current
-      if (!(finished && container && keepAnswerStart(container))) {
+      if (container && last.isStreaming) {
+        // Streaming Markdown now commits with the message. Follow once, without
+        // scrolling ancestor panels or forcing a second layout in the child.
+        if (!last.toolCalls?.length || !keepAnswerStart(container)) container.scrollTop = container.scrollHeight
+      } else if (!(finished && container && keepAnswerStart(container))) {
         bottomRef.current?.scrollIntoView({
           behavior: isLoading || finished || prefersReducedMotion() ? 'instant' : 'smooth',
           block: 'end',
@@ -318,7 +313,6 @@ const ChatArea: React.FC<Props> = ({
                           isLoading={isLoading}
                           isLast={start + offset === (msg.role === 'user' ? lastUserIdx : lastAiIdx)}
                           onCopy={copy}
-                          onStreamLayout={msg.isStreaming ? followStream : undefined}
                           onEdit={edit}
                           onRegenerate={regenerate}
                           onCheckpoint={onCheckpoint}

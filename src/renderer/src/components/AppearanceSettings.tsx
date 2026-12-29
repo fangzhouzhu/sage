@@ -1,16 +1,17 @@
 import { Switch } from './Switch'
 import { palettes } from '../palette'
-import { WINDOW_PALETTES, type AppearancePalette } from '../../../shared/appearance'
+import { WINDOW_ZOOM_STEPS, WINDOW_PALETTES, type AppearancePalette } from '../../../shared/appearance'
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   ACCENT_COLORS, FONT_SIZE_LIMITS, CHAT_LINE_SPACING, DEFAULT_APPEARANCE, FONT_FAMILIES,
-  appearanceColors, appearanceSaved, getAppearance, isHexColor, systemTheme, updateAppearance, type AppearancePreferences,
+  appearanceColors, appearanceSaved, getAppearance, subscribeAppearance, isHexColor, systemTheme, updateAppearance, type AppearancePreferences,
 } from '../appearance'
 import AppIcon from './AppIcon'
 import { FormInput, FormNumberInput, PrimaryButton } from './FormField'
 import CustomSelect from './CustomSelect'
 import styles from './AppearanceSettings.module.css'
 
+const zoomOptions = WINDOW_ZOOM_STEPS.map(percent => ({ value: String(percent), label: percent + '%' }))
 const colorModes = [
   { value: 'system', label: '跟随系统' },
   { value: 'light', label: '浅色' },
@@ -138,10 +139,10 @@ function AppearanceSwitch({ id, label, description, checked, onChange }: {
 }
 
 export default function AppearanceSettings() {
-  const [preferences, setPreferences] = useState(getAppearance)
+  const preferences = useSyncExternalStore(subscribeAppearance, getAppearance)
   const [sent, setSent] = useState(false)
   const [undo, setUndo] = useState<AppearancePreferences | null>(null)
-  const [failed, setFailed] = useState(!appearanceSaved())
+  const failed = !appearanceSaved()
   const [revision, setRevision] = useState(0)
   const systemDark = useSyncExternalStore(subscribeTheme, () => systemTheme.matches)
   const dark = preferences.theme === 'system' ? systemDark : preferences.theme === 'dark'
@@ -169,8 +170,7 @@ export default function AppearanceSettings() {
   const isDefault = Object.entries(DEFAULT_APPEARANCE).every(([key, value]) => preferences[key as keyof AppearancePreferences] === value)
 
   function update(patch: Partial<AppearancePreferences>) {
-    setPreferences(updateAppearance(patch))
-    setFailed(!appearanceSaved())
+    updateAppearance(patch)
     setUndo(null)
   }
 
@@ -191,7 +191,7 @@ export default function AppearanceSettings() {
       <header className={styles.heading}>
         <div>
           <h2 id="appearance-heading">外观</h2>
-          <p>更改即时生效，保存在本机。恢复默认会重置颜色、字体、布局和动效。</p>
+          <p>更改即时生效，保存在本机。恢复默认会重置颜色、缩放、字体、布局和动效。</p>
         </div>
         <button id="reset-appearance" type="button" className={styles.reset} disabled={isDefault} onClick={() => {
           restore(DEFAULT_APPEARANCE)
@@ -204,7 +204,7 @@ export default function AppearanceSettings() {
         {undo && <p className={styles.notice}>已恢复默认外观，可在下次更改前撤销。
           <button id="undo-appearance" className={styles.reset} onClick={() => restore(undo)}>撤销</button></p>}
         {failed && <p className={styles.notice}>未能保存到本机，更改仅在本次会话生效。
-          <button className={styles.reset} onClick={() => { updateAppearance({}); setFailed(!appearanceSaved()) }}>重试</button></p>}
+          <button className={styles.reset} onClick={() => updateAppearance({})}>重试</button></p>}
       </div>
 
       <div className={styles.layout}>
@@ -296,6 +296,12 @@ export default function AppearanceSettings() {
 
           <section className={styles.panel} aria-labelledby="appearance-reading-heading">
             <h3 id="appearance-reading-heading">文字与布局</h3>
+            <div className={styles.row}>
+              <div><label htmlFor="appearance-zoom">界面缩放</label><p>Ctrl + 或 Ctrl − 调整整个窗口，Ctrl 0 恢复 100%</p></div>
+              <CustomSelect id="appearance-zoom" ariaLabel="界面缩放" rootClassName={styles.select}
+                value={String(preferences.zoomPercent)} options={zoomOptions}
+                onChange={value => update({ zoomPercent: Number(value) })} />
+            </div>
             <div className={styles.row}>
               <div><label htmlFor="appearance-font">应用字体</label><p>用于菜单、控件和聊天文字</p></div>
               <CustomSelect id="appearance-font" ariaLabel="应用字体" rootClassName={styles.select}

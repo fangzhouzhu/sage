@@ -30,8 +30,8 @@ export interface Message {
   attachments?: ImageAttachment[];
   documentAttachments?: DocumentAttachment[];
   task?: Task;
-  toolCalls?: { toolName: string; input: unknown }[];
-  toolResults?: { toolName: string; result: string }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolResults?: { callId?: string; toolName: string; result: string }[];
   fileChanges?: CodeChange[];
   answerView?: import('../../../shared/answerView').AnswerView;
   openUIState?: Record<string, Record<string, unknown>>;
@@ -128,7 +128,7 @@ export function canSummarizeTitle(conv: Conversation, prompt: Message) {
     (conv.titleSource === 'ai' || conv.title === generateTitle(prompt.content))
 }
 
-export function recordToolCall(message: Message, toolName: string, input: unknown): Message {
+export function recordToolCall(message: Message, toolName: string, input: unknown, callId?: string): Message {
   if (toolName === 'agent_preview') return typeof input === 'string' ? { ...message, agentPreview: input } : message
   if (message.agentPreview) message = { ...message, agentPreview: undefined }
   const calls = message.toolCalls ?? []
@@ -139,7 +139,7 @@ export function recordToolCall(message: Message, toolName: string, input: unknow
       typeof item.src === 'string' && item.src.length <= 44_000 && item.src.startsWith('data:image/jpeg;base64,'))
     return { ...message, layoutPreview: { index: calls.length - 1, images } }
   }
-  if (toolName !== 'project_model_progress') return { ...message, toolCalls: [...calls, { toolName, input }] }
+  if (toolName !== 'project_model_progress') return { ...message, toolCalls: [...calls, { toolName, input, ...(callId && { callId }) }] }
   const last = calls.at(-1)
   if (last?.toolName !== 'project_model_round' ||
     (last.input as { startedAt?: number })?.startedAt !== (input as { startedAt?: number })?.startedAt) return message

@@ -15,12 +15,27 @@ if (process.versions.electron) {
       width: 1000, height: 600, useContentSize: true, show,
       webPreferences: { sandbox: true, backgroundThrottling: false },
     })
-    win.webContents.on('console-message', (_event, level, message) => {
-      if (level >= 3) console.error(message)
+    win.webContents.on('console-message', ({ level, message }) => {
+      if (message === 'Tab into table' || message === 'Tab into sources') {
+        win.webContents.focus()
+        win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' })
+        win.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' })
+      }
+      if (message.startsWith('Stream timing')) console.log(message)
+      if (level === 'error') console.error(message)
     })
     try {
+      const { createTsLoader } = await import('./lib/load-typescript.mjs')
+      const { previewLink } = createTsLoader({
+        './reportImageRequest': { requestReportImage: async url => {
+          if (url !== 'https://example.test/') throw new Error('blocked')
+          return new Response('<title>Test &amp; demo</title><h1>Preview</h1>', { headers: { 'content-type': 'text/html' } })
+        } },
+      })('src/main/runtime/linkPreview.ts')
+      const preview = await previewLink('https://example.test/')
+      if (preview?.title !== 'Test & demo' || !preview.image.startsWith('data:image/jpeg;')) throw new Error('static page thumbnail')
       await win.loadFile(path.join(dir, 'index.html'))
-      const error = await win.webContents.executeJavaScript(`window.runTests(${show}).catch(error => error.stack)`)
+      const error = await win.webContents.executeJavaScript(`window.runTests(${show}, ${JSON.stringify(preview)}).catch(error => error.stack)`)
       if (error) throw new Error(error)
       console.log('Streaming Markdown UI passed')
       app.exit(0)

@@ -397,9 +397,14 @@ async function check(url, output, automationOnly) {
   }
   for (let i = 0; i < 120 && !await js('!!document.querySelector("aside")'); i++) await wait(50)
   await settle()
-  await js('document.querySelector("[role=separator]").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}))')
+  const separator = 'document.querySelector("[aria-label=调整工作区宽度]")'
+  const basicWidth = await js(separator + '.parentElement.offsetWidth')
+  await js(separator + '.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true}))')
   await settle()
-  assert.equal(await js('document.querySelector("[role=separator]").getAttribute("aria-valuenow")'), '736')
+  assert.equal(await js(separator + '.parentElement.offsetWidth'), basicWidth - 16)
+  assert.equal(await js(separator + '.getAttribute("aria-valuenow")'), String(basicWidth - 16))
+  await js(separator + '.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))')
+  await settle()
   await capture('start')
   await click('项目文件')
   await js('window.readme = ' + JSON.stringify([

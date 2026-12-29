@@ -1,6 +1,7 @@
 import { tool, type RegisteredTool } from "./registeredTool";
 import { toolSchemas } from './schemas';
 import { currentToolSignal, fetchWithToolSignal as fetch } from '../runtime/toolContext';
+import { dailyRankingText, isDailyRanking } from '../runtime/githubTrending';
 import { extractReportImages } from '../runtime/reportImages';
 import { requestReportImage } from '../runtime/reportImageRequest';
 
@@ -44,17 +45,27 @@ function enhanceSearchQuery(query: string): string {
 /** Reject wholly unrelated provider results without hard-coding industries or source sites. */
 export function filterRelevantSearchResults(result: string, query: string): string {
   const terms = new Set<string>();
-  for (const word of query.toLowerCase().match(/[a-z]{3,}/g) ?? []) if (!['the', 'and', 'for', 'site', 'com', 'www', 'http', 'https'].includes(word)) terms.add(word);
-  const topic = query.replace(/\d{4}年?|\d{1,2}[月日号]|近[一二两三四五六七八九十\d]+个?月|中国|国内|全国|最近|近期|最新|目前|当前|现在|今年|信息|查询|情况|相关|什么|怎么|发布|新品|整理|收集|参数和图片/g, ' ');
+  // Operators constrain the search, but their names aren't evidence of relevance.
+  const keywords = query.replace(/(?:^|\s)(?:site|before|after):\S+/gi, ' ');
+  for (const word of keywords.toLowerCase().match(/[a-z]{3,}/g) ?? []) if (!['the', 'and', 'for', 'site', 'com', 'www', 'http', 'https'].includes(word)) terms.add(word);
+  const topic = keywords.replace(/\d{4}年?|\d{1,2}[月日号]|近[一二两三四五六七八九十\d]+个?月|中国|国内|全国|最近|近期|最新|目前|当前|现在|今年|信息|查询|情况|相关|什么|怎么|发布|新品|整理|收集|参数和图片/g, ' ');
   for (const word of topic.match(/[\u4e00-\u9fff]{2,}/g) ?? []) for (let index = 0; index < word.length - 1; index++) {
     const term = word.slice(index, index + 2);
     terms.add(term);
   }
   const blocks = result.split(/\n\n(?=\d+\.)/);
+  const sites = [...query.matchAll(/(?:^|\s)site:(?:https?:\/\/)?([\w.-]+)/gi)].map(m => m[1].toLowerCase());
+  const seen = new Set<string>();
   const entries = blocks.slice(1).filter(block => {
-    const [title, , ...snippet] = block.split('\n');
+    const [title, link, ...snippet] = block.split('\n');
+    let url: URL;
+    try { url = new URL(link); } catch { return false; }
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || seen.has(url.href)) return false;
+    if (sites.length && !sites.some(host => url.hostname === host || url.hostname.endsWith('.' + host))) return false;
     const lower = [title, ...snippet].join(' ').toLowerCase();
-    return !terms.size || [...terms].some(term => lower.includes(term));
+    if (terms.size && ![...terms].some(term => lower.includes(term))) return false;
+    seen.add(url.href);
+    return true;
   });
   if (!entries.length) throw new Error('搜索结果与关键词不符，未作为事实依据返回');
   return [blocks[0], ...entries].join('\n\n');
@@ -63,6 +74,7 @@ export function filterRelevantSearchResults(result: string, query: string): stri
 async function searchWithDuckDuckGo(
   query: string,
   limit: number,
+  signal: AbortSignal,
 ): Promise<string> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
@@ -70,7 +82,7 @@ async function searchWithDuckDuckGo(
       "user-agent": "Mozilla/5.0",
       "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
     },
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
 
   if (!res.ok) {
@@ -106,14 +118,14 @@ async function searchWithDuckDuckGo(
   return `搜索关键词: ${query}\n\n${results.join("\n\n")}`;
 }
 
-async function searchWithBing(query: string, limit: number): Promise<string> {
+async function searchWithBing(query: string, limit: number, signal: AbortSignal): Promise<string> {
   const url = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
     headers: {
       "user-agent": "Mozilla/5.0",
       "accept-language": "zh-CN,zh;q=0.9,en;q=0.8",
     },
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
   });
 
   if (!res.ok) {
@@ -160,10 +172,10 @@ async function searchWithBing(query: string, limit: number): Promise<string> {
   return `搜索关键词: ${query}\n\n${items.join("\n\n")}`;
 }
 
-async function searchWith360(query: string, limit: number): Promise<string> {
+async function searchWith360(query: string, limit: number, signal: AbortSignal): Promise<string> {
   const response = await fetch(`https://www.so.com/s?q=${encodeURIComponent(query)}`, {
     headers: { 'user-agent': 'Mozilla/5.0', 'accept-language': 'zh-CN,zh;q=0.9' },
-    signal: AbortSignal.timeout(12_000),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
   });
   if (!response.ok) throw new Error(`360 搜索 HTTP ${response.status}`);
   const html = await response.text();
@@ -191,11 +203,43 @@ export const webSearchTool = tool(
     const failures: string[] = [];
     const providers = [['DuckDuckGo', searchWithDuckDuckGo], ['Bing', searchWithBing]] as const;
     const searches = /[\u4e00-\u9fff]/.test(originalQuery) ? [['360 搜索', searchWith360] as const, ...providers] : providers;
-    for (const [name, search] of searches) {
-      try { return filterRelevantSearchResults(await search(effectiveQuery, 20), originalQuery).split(/\n\n(?=\d+\.)/).slice(0, limit + 1).join('\n\n'); }
-      catch (error) { failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`); }
+    // Fast primary responses cost a single request. If the provider stalls,
+    // let one fallback race it. Only usable, relevant results can win.
+    const parent = currentToolSignal?.();
+    parent?.throwIfAborted();
+    const controller = new AbortController();
+    const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let index = 0;
+    let active = 0;
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        const start = async () => {
+          if (signal.aborted || index >= searches.length || active >= 2) return;
+          const slot = index++;
+          const [name, search] = searches[slot];
+          active++;
+          try {
+            const raw = await search(effectiveQuery, 20, signal);
+            signal.throwIfAborted();
+            const relevant = filterRelevantSearchResults(raw, originalQuery);
+            resolve(relevant.split(/\n\n(?=\d+\.)/).slice(0, limit + 1).join('\n\n'));
+          } catch (error) {
+            if (signal.aborted) return;
+            failures[slot] = name + ': ' + (error instanceof Error ? error.message : String(error));
+            active--;
+            if (index < searches.length) void start();
+            else if (!active) resolve('联网搜索失败: ' + failures.join('；') + '。请调整关键词或提供可访问的原文来源，不要将失败结果当作资料。');
+          }
+        };
+        timer = setTimeout(start, 750);
+        void start();
+      });
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
     }
-    return `联网搜索失败: ${failures.join('；')}。请调整关键词或提供可访问的原文来源，不要将失败结果当作资料。`;
   },
   {
     name: "web_search",
@@ -223,19 +267,30 @@ export const fetchUrlTool = tool(
       const headers = { 'user-agent': 'Mozilla/5.0' };
       const deadline = AbortSignal.timeout(30000);
       const toolSignal = publicOnly ? currentToolSignal() : undefined;
-      const page = publicOnly ? await fetchPublicPage(url, headers, toolSignal ? AbortSignal.any([deadline, toolSignal]) : deadline) : undefined;
-      const res = page?.response ?? await fetch(url, { headers, signal: deadline });
-      const sourceUrl = page?.url || res.url || url;
-
-      if (!res.ok) {
-        return `网页抓取失败: HTTP ${res.status}`;
-      }
-
-      const html = await res.text();
+      const signal = toolSignal ? AbortSignal.any([deadline, toolSignal]) : deadline;
+      const read = async () => {
+        signal.throwIfAborted();
+        const page = publicOnly ? await fetchPublicPage(url, headers, signal) : undefined;
+        const res = page?.response ?? await fetch(url, { headers, signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return { sourceUrl: page?.url || res.url || url, html: await res.text() };
+      };
+      // Retry this idempotent public read once on a dropped connection. Both
+      // attempts share the deadline and run the same DNS and redirect checks.
+      const { sourceUrl, html } = await read().catch((error: NodeJS.ErrnoException) => {
+        if (!publicOnly || signal.aborted || error.code !== 'ECONNRESET' || !isDailyRanking(url)) throw error;
+        return read();
+      });
       const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
       const title = titleMatch
         ? normalizeText(decodeHtmlEntities(stripHtml(titleMatch[1])))
         : "无标题";
+
+      if (isDailyRanking(sourceUrl)) {
+        const ranking = dailyRankingText(html, limit, stripHtml);
+        if (!ranking) return '网页抓取失败: GitHub 日榜缺少可识别的仓库列表，无法确认排名。';
+        return `网页标题: ${title}\n链接: ${sourceUrl}\n\n正文:\n${ranking}`;
+      }
 
       const articleMatch = html.match(/<(article|main)\b[^>]*>([\s\S]*?)<\/\1\s*>/i);
       const bodyMatch = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);

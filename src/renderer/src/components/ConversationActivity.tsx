@@ -7,6 +7,7 @@ import {
   elapsedLabel, stripToolMarkup, toolRunState, toolTarget,
   type ActivityItem, type replyActivity,
 } from '../messagePresentation'
+import ReplyLink from './ReplyLink'
 import AppIcon from './AppIcon'
 import { StableMarkdown } from './StreamingMarkdown'
 import ProjectCommandPanel, { CommandOutput, projectRun, readCommandResult, type ProjectRun } from './ProjectCommandPanel'
@@ -61,8 +62,9 @@ function describeOperation(run: NonNullable<ActivityItem['run']>, streaming: boo
 }
 
 type Operation = ReturnType<typeof describeOperation>
+type Search = { index: number; operation: Operation; result?: string }
 type Row = { index: number; note: string } | { index: number; steps: ProjectRun[] }
-  | { index: number; operation: Operation; result?: string }
+  | Search | { index: number; reading: boolean; searches: Search[] }
 
 function groupSteps(items: ActivityItem[], streaming: boolean) {
   const rows: Row[] = []
@@ -74,7 +76,14 @@ function groupSteps(items: ActivityItem[], streaming: boolean) {
     }
     const step = projectRun(run, index)
     if (!step) {
-      rows.push({ index, operation: describeOperation(run, streaming), result: run.result })
+      const item = { index, operation: describeOperation(run, streaming), result: run.result }
+      if (run.toolName === 'web_search' || run.toolName === 'fetch_url') {
+        if (/^(已达到搜索上限|工具预算已用尽|已跳过重复调用)/.test(run.result ?? '')) item.operation.status = 'skipped'
+        const reading = run.toolName === 'fetch_url'
+        const previous = rows.at(-1)
+        if (previous && 'searches' in previous && previous.reading === reading) previous.searches.push(item)
+        else rows.push({ index, reading, searches: [item] })
+      } else rows.push(item)
       continue
     }
     runs.push(step)
@@ -118,8 +127,71 @@ function ToolRow({ operation: { label, target, status }, result }: { operation: 
   if (!output || status === 'note') return <div className={styles.tool}>{heading}</div>
   return <details className={styles.action}>
     <summary>{heading}<AppIcon name="chevronRight" size={13} /></summary>
-    {label === '联网搜索' && status === 'failed' && <p>未取得搜索结果。可换用更具体的关键词或提供原文链接。</p>}
     <ToolOutput output={output} />
+  </details>
+}
+
+function sourceLinks(output: string) {
+  const sources = new Map<string, string>()
+  const lines = output.split(/\r?\n/)
+  for (const [i, line] of lines.entries()) {
+    if (!/^https?:\/\/\S+$/i.test(line)) continue
+    try {
+      const url = new URL(line)
+      if (url.username || url.password || sources.has(url.href)) continue
+      const title = lines[i - 1]?.match(/^\d+\.\s*(.+)$/)?.[1]
+      sources.set(url.href, title || url.hostname)
+    } catch { /* Older receipts may contain truncated URLs. */ }
+  }
+  return [...sources]
+}
+
+const WebStep = React.memo(function WebStep({ result, target, status, reading }: {
+  result?: string; reading: boolean
+} & Pick<Operation, 'target' | 'status'>) {
+  const [expanded, setExpanded] = useState(false)
+  const output = React.useMemo(() => stripToolMarkup(stripPrivateReasoning(result ?? '')), [result])
+  const sources = React.useMemo(() => expanded && !reading && status === 'returned' ? sourceLinks(output) : [], [expanded, reading, status, output])
+  const title = reading && output.match(/^网页标题[:：]\s*(.+)$/m)?.[1]
+  const label = status === 'pending' ? (reading ? '正在读取' : '正在搜索')
+    : status === 'failed' ? (reading ? '读取失败' : '搜索失败')
+    : status === 'skipped' ? '已跳过' : status === 'missing' ? '未记录结果' : status === 'cancelled' ? '已取消'
+    : reading ? '已读取网页' : '已搜索网页'
+  const heading = <>
+    <AppIcon name={reading ? 'globe' : 'search'} size={13} />
+    <span className={styles.label} data-tooltip-overflow="">
+      {label}{target && <>：<bdi>{title && title !== '无标题' ? title : target}</bdi></>}
+    </span>
+  </>
+  if (!output) return <div className={styles.tool}>{heading}</div>
+  return <details className={styles.action} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary>{heading}<AppIcon name="chevronRight" size={12} /></summary>
+    {expanded && (sources.length > 0 ? <div className={styles.sources} role="group" aria-label="搜索来源">
+      {sources.map(([href, text]) => <ReplyLink key={href} href={href} siteIcon>
+        <bdi>{text}</bdi>
+      </ReplyLink>)}
+    </div> : <>
+      {!reading && status === 'failed' && <p>未取得搜索结果。可换用更具体的关键词或提供原文链接。</p>}
+      {reading && /^https?:\/\//i.test(target) && <ReplyLink href={target}>{target}</ReplyLink>}
+      <ToolOutput output={output} />
+    </>)}
+  </details>
+})
+
+function SearchGroup({ searches, reading }: { searches: Search[]; reading: boolean }) {
+  const pending = searches.filter(item => item.operation.status === 'pending').length
+  const failed = searches.filter(item => item.operation.status === 'failed').length
+  const action = reading ? '读取' : '搜索'
+  return <details className={styles.searches} open>
+    <summary>
+      <AppIcon name={reading ? 'globe' : 'search'} size={15} />
+      <span>{pending ? '正在' : '已'}{action}网页 {searches.length} 次{failed > 0 && ' · ' + failed + ' 次失败'}</span>
+      <AppIcon name="chevronRight" size={13} />
+    </summary>
+    <div className={styles.indent}>
+      {searches.map(item => <WebStep key={item.index} target={item.operation.target}
+        status={item.operation.status} result={item.result} reading={reading} />)}
+    </div>
   </details>
 }
 
@@ -200,6 +272,11 @@ function runningStatus({ activity: { model }, hasText, request, projectMode }: P
   if (latest && 'steps' in latest) {
     const pending = latest.steps.find(step => !step.result)
     if (pending) return '正在' + pending.operation.title
+  }
+  if (latest && 'searches' in latest) {
+    const done = latest.searches.filter(item => item.operation.status !== 'pending').length
+    const total = latest.searches.length
+    if (done < total) return (latest.reading ? '正在读取网页 ' : '正在搜索网页 ') + done + '/' + total
   }
   if (latest && 'operation' in latest) {
     const { status, label, target } = latest.operation
@@ -304,6 +381,7 @@ export default function ConversationActivity(props: Props) {
       {task && <TaskSteps task={task} />}
       {rows.map(row => {
         if ('note' in row) return <div key={'note-' + row.index} className={styles.note}><StableMarkdown text={row.note} /></div>
+        if ('searches' in row) return <SearchGroup key={row.index} searches={row.searches} reading={row.reading} />
         if ('operation' in row) return <ToolRow key={row.index} operation={row.operation} result={row.result} />
         return <React.Fragment key={row.index}>
           <ActionRow steps={row.steps} message={message} />

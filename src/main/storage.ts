@@ -123,8 +123,8 @@ export interface StoredMessage {
     chunks: number;
     uploadedAt: number;
   }>;
-  toolCalls?: { toolName: string; input: unknown }[];
-  toolResults?: { toolName: string; result: string }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolResults?: { callId?: string; toolName: string; result: string }[];
   fileChanges?: CodeChange[];
   answerView?: import('../shared/answerView').AnswerView;
   openUIState?: Record<string, Record<string, unknown>>;
@@ -244,8 +244,8 @@ export interface WechatBotPanelMessage {
   text: string;
   status: "received" | "sent" | "error";
   source?: "wechat" | "panel" | "system";
-  toolCalls?: { toolName: string; input: unknown }[];
-  toolResults?: { toolName: string; result: string }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolResults?: { callId?: string; toolName: string; result: string }[];
   modelInfo?: { model: string; scene: string; skill?: string };
   durationMs?: number;
   isStreaming?: boolean;

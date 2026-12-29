@@ -1,3 +1,4 @@
+import { bindWindowZoom } from './runtime/windowZoom';
 import { observeRequest, supportReport } from './runtime/supportReport';
 import { writeFile } from 'node:fs/promises';
 import { attachmentHistory } from './agent';
@@ -814,7 +815,7 @@ ipcMain.on("window:set-theme", (event, theme: unknown, palette: unknown) => {
   const colors = windowColors(theme, isAppearancePalette(palette) ? palette : 'default');
   window.setBackgroundColor(colors.color);
   if (process.platform === "win32" || process.platform === "linux") {
-    window.setTitleBarOverlay(colors);
+    window.setTitleBarOverlay({ ...colors, height: Math.round(40 * event.sender.getZoomFactor()) });
   }
 });
 
@@ -857,6 +858,11 @@ function createWindow(): void {
   mainWindow.once("ready-to-show", showMainWindow);
   mainWindow.webContents.once("did-finish-load", showMainWindow);
   const owner = mainWindow.webContents;
+  bindWindowZoom(owner, factor => {
+    if (process.platform === "win32" || process.platform === "linux") {
+      mainWindow.setTitleBarOverlay({ height: Math.round(40 * factor) });
+    }
+  });
   const detach = () => detachChatRuns(chatRequests, owner, id => resolvePendingApprovalsForConversation(id, false));
   owner.on('did-navigate', detach);
   owner.on('render-process-gone', detach);
@@ -1026,6 +1032,7 @@ ipcMain.handle(
     let firstTokenSent = false;
     let firstToolCallAt: number | null = null;
     let currentToolStartedAt: number | null = null;
+    let toolsInFlight = 0;
     let lastToolFinishedAt: number | null = null;
     let toolCount = 0;
     let toolTotalMs = 0;
@@ -1084,7 +1091,7 @@ ipcMain.handle(
     const onPreview = (input: string) => sendForRun('chat:tool-call', {
       conversationId: requestConversationId, toolName: 'agent_preview', input,
     });
-    const emitToolCall = (toolName: string, input: unknown) => {
+    const emitToolCall = (toolName: string, input: unknown, callId?: string) => {
       if (toolName === 'project_model_round') audit.round();
       if (toolName === 'project_layout_preview' || toolName === 'project_model_progress' || toolName === 'project_model_round' || toolName === 'model_retry' || toolName === 'model_without_tools') {
         sendForRun('chat:tool-call', { conversationId: requestConversationId, toolName, input });
@@ -1093,7 +1100,8 @@ ipcMain.handle(
       const now = Date.now();
       audit.tool(toolName);
       toolCount += 1;
-      currentToolStartedAt = now;
+      // Count overlapping reads once, from the first start to the last result.
+      if (toolsInFlight++ === 0) currentToolStartedAt = now;
       if (firstToolCallAt === null) {
         firstToolCallAt = now;
       }
@@ -1105,26 +1113,26 @@ ipcMain.handle(
         toolCount,
       });
       sendForRun("chat:tool-call", {
-        conversationId: requestConversationId,
+        conversationId: requestConversationId, callId,
         toolName,
         input,
       });
     };
     const onModelRetry = (notice: import('./runtime/modelTransport').ModelRetryNotice) =>
       emitToolCall('model_retry', { attempt: notice.attempt + 1, limit: notice.limit });
-    const emitToolResult = (toolName: string, result: string) => {
+    const emitToolResult = (toolName: string, result: string, callId?: string) => {
       if (toolName === 'project_model_round') {
         sendForRun('chat:tool-result', { conversationId: requestConversationId, toolName, result, fileChanges: [...(currentProjectChanges()?.values() ?? [])] });
         return;
       }
       const now = Date.now();
-      if (currentToolStartedAt !== null) {
+      if (currentToolStartedAt !== null && --toolsInFlight === 0) {
         toolTotalMs += Math.max(0, now - currentToolStartedAt);
         currentToolStartedAt = null;
       }
       lastToolFinishedAt = now;
       sendForRun("chat:tool-result", {
-        conversationId: requestConversationId,
+        conversationId: requestConversationId, callId,
         toolName,
         result,
         fileChanges: [...(currentProjectChanges()?.values() ?? [])],
@@ -1134,6 +1142,11 @@ ipcMain.handle(
         toolTotalMs,
         lastToolFinishedMs: Math.max(0, now - requestStartedAt),
       });
+    };
+    const onWebStart = (name: string, input: unknown) => {
+      const id = randomUUID();
+      emitToolCall(name, input, id);
+      return (result: string) => emitToolResult(name, result, id);
     };
     const emitModelInfo = (modelInfo: {
       model: string;
@@ -1477,7 +1490,7 @@ ipcMain.handle(
       const effectiveHistory = !currentProjectRoot() && useRealtimeTool ? [] : history;
       const activeAttachments = requestAttachments;
       const webTools = isCasualChat(message) ? false : {
-        onToolCall: emitToolCall, onToolResult: emitToolResult, confirmTool: requestToolApproval,
+        onToolCall: emitToolCall, onToolResult: emitToolResult, confirmTool: requestToolApproval, onWebStart,
       };
       const runFallbackChat = async (reason: string) => {
         context.historyCount = fallbackRealtimeTool ? 0 : prepareHistory(history,undefined,message).recent.length;
@@ -1511,7 +1524,7 @@ ipcMain.handle(
             signal,
             matchedSkill?.skill,
             requestToolApproval,
-            { onPreview },
+            { onPreview, onWebStart },
             activeAttachments,
           );
           return;
@@ -1828,7 +1841,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               requestToolApproval,
-              { onPreview },
+              { onPreview, onWebStart },
               activeAttachments,
             );
           } else {
@@ -1864,7 +1877,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               undefined,
-              { onPreview },
+              { onPreview, onWebStart },
               activeAttachments,
             );
           } else {
@@ -1899,7 +1912,7 @@ ${context}
           signal,
           matchedSkill?.skill,
           requestToolApproval,
-          { session: requestConversationId ?? undefined, onPreview },
+          { session: requestConversationId ?? undefined, onPreview, onWebStart },
           activeAttachments,
         );
       } else {

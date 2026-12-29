@@ -301,3 +301,49 @@ test('shared loop emits bounded correlated model events and cancels before a new
   for(let i=0;i<150;i++) runtime.event('phase','started')
   assert.equal(events.length,128)
 })
+
+test('agent preview refreshes trailing text, links and code without waiting for another token', () => {
+  let now = 1000, timer
+  const { createChatPreview } = createTsLoader({}, {
+    Date: { now: () => now },
+    setTimeout: (callback, delay) => { timer = { callback, delay }; return timer },
+    clearTimeout: id => { if (id === timer) timer = undefined },
+  })('src/main/runtime/chatPreview.ts')
+  const previews = []
+  const preview = createChatPreview(text => previews.push(text))
+  const tick = () => { const event = timer; timer = undefined; now += event.delay; event.callback() }
+  preview.append('先说明。<thi')
+  preview.append('nk>隐藏内容</think>\n[参考')
+  tick()
+  assert.deepEqual(previews, ['先说明。'])
+  preview.append('链接](https://example.test/)\n\n```js\n')
+  preview.append('if (x < 3) return 2')
+  assert.ok(timer.delay <= 33)
+  tick()
+  assert.equal(previews.at(-1), '先说明。\n[参考链接](https://example.test/)\n\n```js\nif (x < 3) return 2')
+  preview.append('\n```\n\n' + '正文'.repeat(4100))
+  tick()
+  preview.append('后续<tool_')
+  tick()
+  assert.ok(previews.at(-1).endsWith('后续'))
+  preview.append('call>秘密</tool_call>\n{"tool":"private"}')
+  tick()
+  assert.ok(previews.every(value => !/隐藏内容|秘密|private|<tool/.test(value)))
+  preview.append('即将关闭')
+  preview.close()
+  assert.equal(timer, undefined)
+})
+
+test('no late draft after abort and no raw tool or interactive envelopes', () => {
+  const { createChatPreview } = load('src/main/runtime/chatPreview.ts')
+  const controller = new AbortController()
+  for (const input of ['[{"name":"tool"}]', '```json\n{"name":"tool"}', '<｜｜DSML｜｜calls>secret', '```sage-ui\nsecret', '<arg_value>secret']) {
+    const preview = createChatPreview(assert.fail)
+    preview.append(input)
+    preview.close()
+  }
+  const preview = createChatPreview(assert.fail, controller.signal)
+  controller.abort()
+  preview.append('late')
+  preview.close()
+})

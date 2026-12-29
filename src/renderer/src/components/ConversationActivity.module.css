@@ -116,4 +116,50 @@
   background: transparent;
   cursor: pointer;
 }
-.indent img { display: block; width: 120px; max-width: 100%; height: auto; border-radius: 8px; }
+.indent > img, .indent > button img { display: block; width: 120px; max-width: 100%; height: auto; border-radius: 8px; }
+
+.timeline:has(> .searches) {
+  margin-inline-start: 0;
+  border-inline-start: 0;
+  padding-inline-start: 0;
+  gap: 12px;
+}
+.searches { font-size: var(--chat-font-size); }
+.searches > summary {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 7px;
+  list-style: none;
+  cursor: pointer;
+}
+.searches > summary:is(:hover, :focus-visible) { color: var(--ui-color-body); }
+.searches[open] > summary svg:last-child { transform: rotate(90deg); }
+.searches .indent { font-size: inherit; margin-top: 9px; padding-inline-start: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.searches .indent > .action + .action { margin-top: 0; }
+.searches .action summary { min-height: 27px; gap: 9px; }
+.searches .action[open] .label { white-space: normal; overflow-wrap: anywhere; }
+
+.sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, max(136px, 22%)), 1fr));
+  gap: 8px 10px;
+  max-width: 748px;
+  margin: 5px 0 8px;
+}
+.sources > span { min-width: 0; }
+.sources > span > a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--ui-surface-card-soft);
+  color: var(--ui-color-secondary);
+  text-decoration: none;
+  font-size: var(--ui-control-font-size);
+  line-height: 1.5;
+}
+.sources > span > a svg { flex: none; }
+.sources > span > a bdi { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.sources > span > a:focus-visible { outline: 1px solid var(--ui-field-border-focus); outline-offset: 2px; }

@@ -68,7 +68,7 @@ async function captureFrame(wc: Electron.WebContents) {
 
 // Automatic checks never run page scripts, save screenshots or send markup
 // outside the isolated session. Interactive scenarios remain opt-in.
-export async function previewLocalHtml(html: string, signal?: AbortSignal, thumbnail?: (jpeg: string) => void) {
+export async function previewLocalHtml(html: string, signal?: AbortSignal, thumbnail?: (jpeg: string) => void, width: 240 | 600 = 240) {
   const page = isolatedPage(randomUUID(), html, false);
   try {
     return await runWithSignal(async abort => {
@@ -84,8 +84,8 @@ export async function previewLocalHtml(html: string, signal?: AbortSignal, thumb
         }).catch(() => undefined);
         abort.throwIfAborted();
         if (image && !image.isEmpty()) {
-          const bytes = image.resize({ width: 240 }).toJPEG(80);
-          if (bytes.length <= 32_768) thumbnail('data:image/jpeg;base64,' + bytes.toString('base64'));
+          const bytes = image.resize({ width }).toJPEG(80);
+          if (bytes.length <= (width === 240 ? 32_768 : 128_000)) thumbnail('data:image/jpeg;base64,' + bytes.toString('base64'));
         }
       }
       return '隔离浏览器已加载静态布局，正文元素 ' + result.elements + ' 个，有尺寸的 SVG ' + result.svg + ' 个。未运行页面脚本或检查动画。';

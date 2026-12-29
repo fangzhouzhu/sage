@@ -7,6 +7,20 @@ export class ModelTransportError extends Error {
 }
 export const MODEL_INACTIVITY_MS = 120_000;
 
+// Tool excerpts have a UTF-16 size budget. Never leave half of a code point
+// at the cut, even when the next character is an emoji or a rare CJK glyph.
+export function toolExcerpt(text: string, limit: number) {
+  if (text.length <= limit) return text;
+  return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+}
+
+// History and third-party tools can already contain unpaired surrogates.
+// JSON.stringify alone escapes them as invalid Unicode for strict decoders.
+export function modelRequestBody(payload: object) {
+  return JSON.stringify(payload, (_key, value) =>
+    typeof value === 'string' ? value.replace(/[\uD800-\uDFFF]/gu, '\uFFFD') : value);
+}
+
 function endpointLabel(url: string): string {
   try { const parsed = new URL(url); return `${parsed.protocol}//${parsed.host}${parsed.pathname}`; } catch { return '模型服务'; }
 }

@@ -39,6 +39,7 @@ async function execute(id: string, config: any) {
   const host: WorkflowHost = {
     planPrompt:config.planPrompt, originalPrompt:config.originalPrompt, signal:controller.signal,
     system:()=>config.system, limits:()=>config.limits, needsEvidence:()=>config.evidence,
+    initialCalls:()=>config.initialCalls ?? [],
     model:(messages,tools,tokens,_signal,beat)=>request('model',[messages,tools,tokens],beat),
     execute:(name,args)=>request('execute',[name,args]),
     acceptPlan:async raw=>{ Object.assign(config,await request('acceptPlan',[raw])); return config.plan; },

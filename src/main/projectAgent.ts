@@ -701,7 +701,9 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     const progress = (characters: number, content = '', status?: string) => {
       partialContent = content;
       const now = Date.now();
-      if (!status && now - lastProgress < 100) return;
+      // Keep argument-only progress inexpensive, but don't hold visible text
+      // to the slower tool status cadence.
+      if (!status && now - lastProgress < (content && !verification.pending.length ? 32 : 100)) return;
       lastProgress = now;
       const safe = stripPendingTag(content, ['<think>', '</think>', '<tool_call>']);
       const body = visibleAnswer(safe.split(/<tool_call>|<\s*[|｜]/i, 1)[0]);
@@ -810,7 +812,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     replay.emit(roundKind, truncated ? 'truncated' : 'completed', { durationMs });
     const missingOperation = expectsCommands && !response.toolCalls?.length && (!commandSucceeded || Boolean(missingArtifact()));
     const taskStatus = reportsOutcome ? (completed ? 'completed' : 'partial') : missingOperation ? 'partial' : undefined;
-    // A tool call can arrive inside the 100 ms progress interval. Finish the
+    // A tool call can arrive inside the progress interval. Finish the
     // public sentence even when the command supplies its own progress note.
     if (lastPreview && !verification.pending.length) {
       const preview = publicPreview(answer);

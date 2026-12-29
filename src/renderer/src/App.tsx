@@ -3,6 +3,7 @@ import { scheduleTime } from './scheduleRequest'
 import { hasBoundChat, mergeTaskRuns, routeTask, runChatId, scheduleChatId } from './taskChat'
 import type { ConversationModel } from '../../shared/conversationModel'
 import { answerView } from '../../shared/answerView'
+import { ReplySource } from './components/ReplyLink'
 import { UIHost, type UIRequest, type Surface, type Fields } from './components/OpenUISurface'
 import { DraftAction } from './components/MessageBlocks'
 import type { PreviewTarget } from '../../shared/preview'
@@ -220,8 +221,6 @@ function sanitizeAssistantContent(text: string): string {
     .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, ' ')
     .replace(/<arg_key>[\s\S]*?(?:<\/arg_key>|$)/gi, ' ')
     .replace(/<arg_value>[\s\S]*?(?:<\/arg_value>|$)/gi, ' ')
-    .replace(/\n{3,}/g, '\n\n')
-    .trimStart()
 }
 
 function normalizeModelConfig(config?: {
@@ -1380,9 +1379,21 @@ const App: React.FC = () => {
     }
     // Show the leading chunk immediately and coalesce bursts until the next paint.
     appendToStreamingMessage(convId, msgId, token)
-    const frame = requestAnimationFrame(() => flushAllQueuedTokens(convId, msgId))
-    tokenFrames.current.set(convId, { frame, text: '' })
-  }, [appendToStreamingMessage, flushAllQueuedTokens])
+    const batch = { frame: 0, text: '' }
+    const paint = () => {
+      if (!batch.text) {
+        tokenFrames.current.delete(convId)
+        return
+      }
+      appendToStreamingMessage(convId, msgId, batch.text)
+      batch.text = ''
+      // Keep coalescing while the burst lasts. Deleting the batch here
+      // would make the next token trigger a second render in the same frame.
+      batch.frame = requestAnimationFrame(paint)
+    }
+    batch.frame = requestAnimationFrame(paint)
+    tokenFrames.current.set(convId, batch)
+  }, [appendToStreamingMessage])
 
   // 中断请求
   const handleAbort = useCallback(() => {
@@ -1512,25 +1523,25 @@ const App: React.FC = () => {
         }
       })
 
-      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input }) => {
+      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
           prev.map((c) =>
             c.id === convId
-              ? { ...c, messages: c.messages.map((m) => (m.id === aiMsgId ? recordToolCall(m, toolName, input) : m)) }
+              ? { ...c, messages: c.messages.map((m) => (m.id === aiMsgId ? recordToolCall(m, toolName, input, callId) : m)) }
               : c
           )
         )
       })
 
-      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges }) => {
+      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
           prev.map((c) =>
             c.id === convId
-              ? { ...c, messages: c.messages.map((m) => (m.id === aiMsgId ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result }], fileChanges: fileChanges ?? m.fileChanges } : m)) }
+              ? { ...c, messages: c.messages.map((m) => (m.id === aiMsgId ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result, ...(callId && { callId }) }], fileChanges: fileChanges ?? m.fileChanges } : m)) }
               : c
           )
         )
@@ -1728,7 +1739,7 @@ const App: React.FC = () => {
         }
       })
 
-      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input }) => {
+      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
@@ -1738,7 +1749,7 @@ const App: React.FC = () => {
                   ...c,
                   messages: c.messages.map((m) =>
                     m.id === aiMsgId
-                      ? recordToolCall(m, toolName, input)
+                      ? recordToolCall(m, toolName, input, callId)
                       : m
                   ),
                 }
@@ -1747,7 +1758,7 @@ const App: React.FC = () => {
         )
       })
 
-      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges }) => {
+      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
@@ -1757,7 +1768,7 @@ const App: React.FC = () => {
                   ...c,
                   messages: c.messages.map((m) =>
                     m.id === aiMsgId
-                      ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result }], fileChanges: fileChanges ?? m.fileChanges }
+                      ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result, ...(callId && { callId }) }], fileChanges: fileChanges ?? m.fileChanges }
                       : m
                   ),
                 }
@@ -2003,7 +2014,7 @@ const App: React.FC = () => {
         }
       })
 
-      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input }) => {
+      const removeToolCall = window.electronAPI.onToolCall(({ conversationId, toolName, input, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
@@ -2013,7 +2024,7 @@ const App: React.FC = () => {
                   ...c,
                   messages: c.messages.map((m) =>
                     m.id === aiMsgId
-                      ? recordToolCall(m, toolName, input)
+                      ? recordToolCall(m, toolName, input, callId)
                       : m
                   ),
                 }
@@ -2022,7 +2033,7 @@ const App: React.FC = () => {
         )
       })
 
-      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges }) => {
+      const removeToolResult = window.electronAPI.onToolResult(({ conversationId, toolName, result, fileChanges, callId }) => {
         if (conversationId !== convId) return
         if (streamingMsgIdRef.current[convId] !== aiMsgId) return
         setConversations((prev) =>
@@ -2032,7 +2043,7 @@ const App: React.FC = () => {
                   ...c,
                   messages: c.messages.map((m) =>
                     m.id === aiMsgId
-                      ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result }], fileChanges: fileChanges ?? m.fileChanges }
+                      ? { ...m, toolResults: [...(m.toolResults ?? []), { toolName, result, ...(callId && { callId }) }], fileChanges: fileChanges ?? m.fileChanges }
                       : m
                   ),
                 }
@@ -2290,7 +2301,7 @@ const App: React.FC = () => {
       }} />
   </>
   const matchingSettings = [
-    { id: DEFAULT_SETTINGS_TAB, icon: 'settings' as const, label: '外观设置', keywords: ' 颜色 主题 深色 浅色 背景 强调色 前景 文字颜色 字体 界面字号 内容字体大小 代码字体大小 聊天字号 行距 布局 动画 代码 换行' },
+    { id: DEFAULT_SETTINGS_TAB, icon: 'settings' as const, label: '外观设置', keywords: ' 颜色 主题 深色 浅色 背景 强调色 前景 文字颜色 字体 界面缩放 放大 缩小 界面字号 内容字体大小 代码字体大小 聊天字号 行距 布局 动画 代码 换行' },
     { id: 'models', icon: 'sliders' as const, label: '模型设置', keywords: ' API Key 密钥 模型 服务商 本地 Ollama' },
     { id: 'wechat', icon: 'wechat' as const, label: '微信 Bot', keywords: ' 机器人 绑定 二维码' },
     { id: 'tools', icon: 'shield' as const, label: '权限审批', keywords: ' 工具 安全 自动 手动 访问' },
@@ -2715,6 +2726,7 @@ const App: React.FC = () => {
             </div>
           </div>
         ) : (
+          <ReplySource.Provider value={uiHost.source}>
           <TaskChat.Provider value={{ source: { modelConfig, localModels: selectableModels }, approvals, remove: removeTask }}>
           <UIHost.Provider value={uiHost}>
           <DraftAction.Provider value={chatLoading ? null : appendBlockDraft}>
@@ -2763,6 +2775,7 @@ const App: React.FC = () => {
           </DraftAction.Provider>
           </UIHost.Provider>
           </TaskChat.Provider>
+          </ReplySource.Provider>
         )}
       </div>
     </div>

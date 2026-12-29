@@ -1,5 +1,6 @@
+import { ScrollableTable } from './AnswerMarkdown'
 import { withMessageBlocks } from './MessageBlocks'
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { Root } from 'mdast'
@@ -8,6 +9,7 @@ import styles from './MessageBubble.module.css'
 // Keep links inert and avoid fetching images from a still-changing response.
 // Plain pre/code also avoids running Prism on every update of an open fence.
 const components: Components = {
+  table: ScrollableTable,
   pre: withMessageBlocks(({ children }) => <pre>{children}</pre>, true),
   a: ({ children }) => <>{children}</>,
   img: ({ alt }) => <>{alt}</>,
@@ -16,6 +18,8 @@ const components: Components = {
 export const StableMarkdown = React.memo(function StableMarkdown({ text }: { text: string }) {
   return <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>{text}</ReactMarkdown>
 })
+
+const BLOCK_SIZE = 768
 
 type Snapshot = { text: string; blocks: string[]; offset: number }
 
@@ -30,7 +34,7 @@ function prepareFrame(frame: Snapshot) {
     return (tree: Root) => {
       for (let i = tree.children.length - 2; i > 0; i--) {
         const start = tree.children[i].position?.start
-        if (start?.column === 1 && start.offset && start.offset >= 2048) {
+        if (start?.column === 1 && start.offset && start.offset >= BLOCK_SIZE) {
           boundary = start.offset
           break
         }
@@ -42,7 +46,7 @@ function prepareFrame(frame: Snapshot) {
     <div className={styles.streaming}>
       {frame.blocks.map((block, index) => <StableMarkdown key={index} text={block} />)}
       <ReactMarkdown
-        remarkPlugins={tail.length >= 2048 ? [remarkGfm, collectBoundary] : [remarkGfm]}
+        remarkPlugins={tail.length >= BLOCK_SIZE ? [remarkGfm, collectBoundary] : [remarkGfm]}
         components={components}
       >{tail}</ReactMarkdown>
     </div>
@@ -56,27 +60,18 @@ function prepareFrame(frame: Snapshot) {
     if (!boundary) return { ...frame, text: next }
     return { text: next, blocks: [...frame.blocks, tail.slice(0, boundary)], offset: frame.offset + boundary }
   }
-  return { view, advance, delay: tail.length > 8000 ? 100 : 40 }
+  return { view, advance }
 }
 
-export default function StreamingMarkdown({ text, onLayout }: { text: string; onLayout?: () => void }) {
-  const [frame, setFrame] = useState<Snapshot>(() => ({ text, blocks: [], offset: 0 }))
-  const latest = useRef(text)
-  const pending = useRef<number>()
-  const { view, advance, delay } = React.useMemo(() => prepareFrame(frame), [frame])
-
-  useLayoutEffect(() => { onLayout?.() }, [frame, onLayout])
-
+// App already batches incoming tokens by animation frame. Render that batch
+// in this commit, without a second timer or a cascading state update. Only
+// reuse boundaries from a committed parse, never an abandoned React render.
+export default React.memo(function StreamingMarkdown({ text, onLayout }: { text: string; onLayout?: () => void }) {
+  const previous = useRef<(next: string) => Snapshot>()
+  const { view, advance } = prepareFrame(previous.current?.(text) ?? { text, blocks: [], offset: 0 })
   useLayoutEffect(() => {
-    latest.current = text
-    if (text === frame.text || pending.current !== undefined) return
-    pending.current = window.setTimeout(() => {
-      pending.current = undefined
-      const next = latest.current
-      setFrame(advance(next))
-    }, delay)
-  }, [text, frame, advance, delay])
-
-  useLayoutEffect(() => () => window.clearTimeout(pending.current), [])
+    previous.current = advance
+    onLayout?.()
+  }, [advance, onLayout])
   return view
-}
+})

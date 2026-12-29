@@ -147,3 +147,84 @@ test('image requests reject local and mapped addresses and pin the validated DNS
   assert.equal(await response.text(), 'png');
   assert.equal(connections, 1);
 });
+
+test('link hover restricts destinations on every hop and bounds the offline snapshot', async () => {
+  const { requestReportImage } = createTsLoader({}, globals)('src/main/runtime/reportImageRequest.ts')
+  const requests = []
+  const pages = []
+  const load = createTsLoader({
+    './reportImageRequest': { requestReportImage: async (address, headers, signal) => {
+      requests.push(address)
+      if (address === 'https://fixture.test/redirect') return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/' } })
+      if (address === 'https://fixture.test/page') return new Response('<title>Example</title>' + 'x'.repeat(300000), { headers: { 'content-type': 'text/html' } })
+      if (address === 'https://fixture.test/download') return new Response('file')
+      return requestReportImage(address, headers, signal)
+    } },
+    './browserCheck': { previewLocalHtml: async html => { pages.push(html) } },
+  }, globals)
+  const { previewLink } = load('src/main/runtime/linkPreview.ts')
+  for (const url of ['https://fixture.test/redirect', 'https://fixture.test/download', 'file:///x', 'http://localhost/', 'http://10.0.0.1/', 'https://fixture.test:9000/']) {
+    assert.equal(await previewLink(url), null)
+  }
+  assert.ok(requests.includes('http://127.0.0.1/'))
+  assert.ok(!requests.includes('https://fixture.test:9000/'))
+  assert.equal(pages.length, 0)
+  assert.equal((await previewLink('https://fixture.test/page')).title, 'Example')
+  assert.equal(pages[0].length, 256 * 1024)
+})
+
+function iconService(requestReportImage) {
+  return createTsLoader({ './reportImageRequest': { requestReportImage } }, globals)('src/main/runtime/siteIcon.ts').siteIcon
+}
+
+test('source icons coalesce per origin and keep a hard limit on parallel requests', async () => {
+  const calls = []
+  const icon = iconService(async (url, headers) => {
+    calls.push(url)
+    assert.deepEqual(Object.keys(headers).sort(), ['accept', 'user-agent'])
+    return new Response(Buffer.from('0000010001001010000001002000', 'hex'))
+  })
+  const jobs = Array.from({ length: 1000 }, (_, i) => icon('https://site' + (i % 4) + '.test'))
+  assert.equal(await icon('https://extra.test'), null)
+  const results = await Promise.all(jobs)
+  assert.equal(calls.length, 4)
+  assert.ok(calls.every(url => url.endsWith('/favicon.ico')))
+  assert.ok(results.every(data => data.startsWith('data:image/x-icon;base64,')))
+  assert.ok(await icon('https://extra.test'))
+})
+
+test('missing default favicon follows a declared icon relative to the final page within one budget', async () => {
+  const calls = []
+  const signals = new Set()
+  const icon = iconService(async (url, _, signal) => {
+    signals.add(signal)
+    calls.push(url)
+    if (url.endsWith('favicon.ico')) return new Response(null, {status: 404})
+    if (url === 'https://site.test/') return new Response(null, {status: 302, headers: {location: '/en/'}})
+    if (url.endsWith('en/')) return new Response('<head><link rel="stylesheet" href="x"><link href="a.svg?a=1&amp;b=2" rel="shortcut icon"></head>', {headers: {'content-type': 'text/html'}})
+    return new Response('<svg viewBox="0 0 16 16"></svg>')
+  })
+  assert.match(await icon('https://site.test'), /^data:image\/svg\+xml;base64,/)
+  assert.equal(signals.size, 1)
+  assert.deepEqual(calls, ['https://site.test/favicon.ico', 'https://site.test/', 'https://site.test/en/', 'https://site.test/en/a.svg?a=1&b=2'])
+})
+
+test('site icon fetch rejects arbitrary paths, credentials, private redirects and oversized or fake images', async () => {
+  const { requestReportImage } = createTsLoader({}, globals)('src/main/runtime/reportImageRequest.ts')
+  const calls = []
+  const icon = iconService(async (url, headers, signal) => {
+    calls.push(url)
+    if (url.startsWith('https://site.test/')) return new Response(null, { status: 302, headers: {location: 'https://127.0.0.1/private'} })
+    if (url.startsWith('https://bad.test/')) return new Response('<svg><script>alert(1)</script></svg>')
+    if (url.startsWith('https://large.test/')) return new Response(new Uint8Array(128 * 1024 + 1))
+    if (url.startsWith('https://fake.test/')) return new Response('<html>oops</html>', {headers: {'content-type':'image/png'}})
+    throwIfExternal(url)
+    return requestReportImage(url, headers, signal)
+  })
+  function throwIfExternal(url) { assert.equal(new URL(url).hostname, '127.0.0.1') }
+  for (const url of ['file:///etc', 'https://site.test:3000', 'https://user@site.test', 'https://site.test/?q=1']) assert.equal(await icon(url), null)
+  assert.equal(calls.length, 0)
+  for (const host of ['site', 'bad', 'large', 'fake']) assert.equal(await icon('https://' + host + '.test'), null)
+  assert.ok(calls.includes('https://127.0.0.1/private'))
+  assert.equal(calls.filter(url => url.startsWith('https://large.test')).length, 1)
+})

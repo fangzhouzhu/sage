@@ -37,7 +37,7 @@ function mockChat() {
       list: async () => [{ id: 'main', title: '项目说明', createdAt: Date.now(), updatedAt: Date.now() }],
       page: async () => ({ messages: [
         { id: 'q', role: 'user', content: '介绍项目' },
-        { id: 'a', role: 'assistant', content: '项目背景、代码来源及采集流程。' },
+        { id: 'a', role: 'assistant', content: '项目背景、代码来源及采集流程。[来源](' + location.origin + '/src/renderer/src/assets/brand/sage.svg)' },
       ] }),
       save: async (meta, messages) => window.saved.push({ meta, messages }),
       updateMeta: async () => {}, getActive: async () => 'main', setActive: async id => { window.active = id }, summarizeTitle: async () => null,
@@ -53,7 +53,12 @@ async function verify(url, output) {
   app.disableHardwareAcceleration()
   app.setPath('userData', output)
   await app.whenReady()
-  const win = new BrowserWindow({ show: false, frame: false, width: 1000, height: 600, webPreferences: { sandbox: true, backgroundThrottling: false } })
+  const win = new BrowserWindow({ show: false, frame: false, width: 1000, height: 600, webPreferences: { sandbox: true, webviewTag: true, backgroundThrottling: false } })
+  const { createTsLoader } = await import(require('node:url').pathToFileURL(require('node:path').resolve('scripts/lib/load-typescript.mjs')).href)
+  const { bindWindowZoom } = createTsLoader()('src/main/runtime/windowZoom.ts')
+  bindWindowZoom(win.webContents, () => {})
+  let guest
+  win.webContents.on('did-attach-webview', (_, view) => { guest = view })
   const errors = []
   win.webContents.on('console-message', (_, level, message) => { if (level >= 3) { errors.push(message); console.error(message) } })
   const js = code => win.webContents.executeJavaScript(code)
@@ -169,7 +174,10 @@ async function verify(url, output) {
     assert.equal(await js('!!' + draftQuote), false)
     assert.equal(await js(sentQuote + '.textContent'), '介绍项目')
     assert.equal(await js('document.querySelector("[aria-label=侧边聊天消息] [data-chat-text]").textContent'), '请举例')
-    await js("emit('Token',{conversationId:'main',token:'干扰'});for(const token of '示例回答') emit('Token',{conversationId:sent[0].id,token});emit('Done',{conversationId:sent[0].id})")
+    await js("emit('Token',{conversationId:'main',token:'干扰'});for(const token of '示例') emit('Token',{conversationId:sent[0].id,token})")
+    await wait()
+    assert.equal(await js('document.querySelector("[aria-label=侧边聊天消息] .markdown-body").textContent'), '示例')
+    await js("for(const token of '回答') emit('Token',{conversationId:sent[0].id,token});emit('Done',{conversationId:sent[0].id})")
     await wait()
     await select('[aria-label=侧边聊天消息] .markdown-body p')
     await js(menu + '.lastElementChild.click()')
@@ -213,6 +221,56 @@ async function verify(url, output) {
     assert.ok(await js('!!document.querySelector("[aria-label=停止生成]")'))
     assert.ok(await js('!!document.querySelector("[aria-label=发送侧边消息]")'))
     await js("emit('Done',{conversationId:'main'})")
+    await wait()
+    await click('收起工作区')
+    await js('document.querySelector(".markdown-body a").click()')
+    for (let i = 0; i < 40 && !await js('!!document.querySelector("webview")'); i++) await wait()
+    assert.ok(await js('document.querySelector("aside webview")?.src === document.querySelector(".markdown-body a").href'))
+    await wait()
+    const handle = 'document.querySelector("[aria-label=调整工作区宽度]")'
+    const width = () => js(handle + '.parentElement.offsetWidth')
+    const drag = async delta => {
+      const { x, y } = await js(handle + '.getBoundingClientRect().toJSON()')
+      const start = { x: Math.round(x) + 1, y: Math.round(y) + 250 }
+      assert.ok(await js('document.elementFromPoint(' + start.x + ',' + start.y + ') === ' + handle))
+      const lineStyle = () => js('getComputedStyle(' + handle + ', "::before").backgroundColor + getComputedStyle(' + handle + ', "::before").width')
+      const idle = await lineStyle()
+      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...start })
+      await wait()
+      assert.ok(await js(handle + '.matches(":hover")'))
+      assert.equal(await lineStyle(), idle, 'hover keeps the divider color and width')
+      for (const type of ['mousePressed', 'mouseMoved', 'mouseReleased']) {
+        await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1,
+          buttons: type === 'mouseReleased' ? 0 : 1, x: start.x + (type === 'mousePressed' ? 0 : delta), y: start.y })
+        await wait()
+        assert.equal(await lineStyle(), idle, type + ' keeps the divider color and width')
+      }
+    }
+    const narrow = await width()
+    await drag(25)
+    assert.equal(await width(), narrow - 25)
+    win.setContentSize(1920, 900)
+    await wait()
+    await js(handle + '.dispatchEvent(new MouseEvent("dblclick",{bubbles:true}))')
+    await wait()
+    assert.equal(await width(), 720)
+    await drag(-130)
+    assert.equal(await width(), 850)
+    await drag(170)
+    assert.equal(await width(), 680)
+    assert.equal(await js("localStorage.getItem('sage-panel-right')"), '680')
+    const zoom = async (view, keyCode, expected, shift = false) => {
+      view.focus()
+      for (const type of ['keyDown','keyUp']) view.sendInputEvent({ type, keyCode, modifiers: shift ? ['control','shift'] : ['control'] })
+      await wait()
+      for (const target of [win.webContents, guest]) assert.ok(Math.abs(target.getZoomFactor() - expected) < 0.001,
+        keyCode + ' expected ' + expected + ' got ' + target.getZoomFactor())
+    }
+    await zoom(win.webContents, '=', 1.1, true)
+    await zoom(guest, '-', 1)
+    await zoom(win.webContents, '-', 0.9)
+    await zoom(win.webContents, '0', 1)
+    win.setContentSize(1000, 600)
     await wait()
     await click('收起工作区')
     await click('新对话')

@@ -124,3 +124,33 @@ test('corrupt responses never expose raw stream fragments or return unfinished c
     {type:'function_call',name:'calculator',call_id:'x',arguments:'{}',status:'incomplete'}
   ]}}])), /未完成/)
 })
+test('tool budget summary keeps Unicode valid at truncation and request boundaries', async () => {
+  const { toolExcerpt } = load('src/main/runtime/modelTransport.ts')
+  for (const limit of [1200, 3000]) {
+    const prefix = '字'.repeat(limit - 1)
+    assert.equal(toolExcerpt(prefix + '👍尾', limit), prefix)
+    assert.equal(toolExcerpt(prefix + '👍尾', limit + 1), prefix + '👍')
+    assert.equal(toolExcerpt(prefix + '尾字', limit), prefix + '尾')
+  }
+  const messages = Array.from({ length: 24 }, (_, i) => ({
+    role: 'user', content: toolExcerpt(i === 16 ? '文'.repeat(1199) + '👍' : '𠮷👍', 1200),
+  }))
+  messages[23].content = 'PDF 已生成：C:/Sage/周报.pdf'
+  messages.unshift({ role: 'user', content: '\udc00历史\ud83d' })
+  let requests = 0
+  const api = createTsLoader({ './chatgptPlanAuth': {
+    planAccessToken: async () => 'fixture',
+    planFetch: async (_url, init) => {
+      requests++
+      const { input } = JSON.parse(init.body)
+      assert.ok(input.every(m => m.content.isWellFormed()))
+      assert.equal(input[0].content, '�历史�')
+      assert.equal(input[1].content, '𠮷👍')
+      assert.equal(input.at(-1).content, messages.at(-1).content)
+      return new Response('{"error":{"code":"invalid_request_error"}}', { status: 400 })
+    },
+  } })('src/main/runtime/chatgptPlanResponses.ts')
+  await assert.rejects(api.invokeChatGPTPlan('ref', 'model', messages, undefined, {}),
+    error => /HTTP 400.*invalid_request_error/.test(error.message) && !/授权|额度/.test(error.message))
+  assert.equal(requests, 1)
+})

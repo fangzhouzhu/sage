@@ -2,7 +2,7 @@ import { observeModel } from './runtime/modelEvents';
 import { chatModelRequest } from './runtime/modelGateway';
 import { defineTool, toolSchemas } from './tools/schemas';
 import { createAssistantTextStream, stripPrivateReasoning } from "../shared/assistantText";
-import { fetchModelResponse, ModelTransportError, type ModelRetryNotice } from './runtime/modelTransport';
+import { fetchModelResponse, modelRequestBody, ModelTransportError, type ModelRetryNotice } from './runtime/modelTransport';
 import type { OnlineProviderSettings } from "./storage";
 import { requiresThinking, type ThinkingLevel } from "../shared/modelAvailability";
 import { CHATGPT_PLAN_PROVIDER, invokeChatGPTPlan, planModels } from './runtime/chatgptPlanResponses';
@@ -523,7 +523,7 @@ async function invokeTurn(options: {
     ...(settings.provider === "ollama" ? { redirect: "error" as const } : {}),
     method: "POST",
     headers: buildHeaders(resolved.apiKey),
-    body: JSON.stringify({
+    body: modelRequestBody({
       model: resolved.model,
       messages: requestMessages,
       tools,
@@ -644,7 +644,7 @@ async function streamChat(options: ChatStreamOptions & { onActivity: () => void;
   const response = await fetchModelResponse(`${resolved.baseUrl}/chat/completions`, {
     method: "POST",
     headers: buildHeaders(resolved.apiKey),
-    body: JSON.stringify({
+    body: modelRequestBody({
       model: resolved.model,
       messages: trimmedMessages,
       ...(isZhipu ? resolveZhipuThinking(resolved.model, options.thinkingLevel) : {}),

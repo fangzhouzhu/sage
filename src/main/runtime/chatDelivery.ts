@@ -31,7 +31,7 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
   const instruction = [
     strategy && describeTaskStrategy(strategy),
     strategy && '先确定范围与待核实的问题，收集至少 ' + strategy.minSources + ' 个原文来源，再对照资料整理结论。缺乏依据时说明缺口。',
-    files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。不要重复写入。',
+    files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。若与用户要求的目录不同，明确说明实际位置和未完成的部分。不要重复写入。',
   ].filter(Boolean).join('\n')
   return {
     instruction, strategy, strict,

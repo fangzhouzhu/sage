@@ -6,14 +6,14 @@ import os from 'node:os'
 import { fork } from 'node:child_process'
 import { createTsLoader } from './lib/load-typescript.mjs'
 
-function fixture(t){
+function fixture(t, workerPath = path.resolve('out/main/taskWorker.js')){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'sage-process-'))
   const file=path.join(root,'tasks.json')
   const load=createTsLoader()
   const store=load('src/main/database/tasks.ts')
   store.loadTaskStore(file)
   const {startTaskProcess}=load('src/main/runtime/taskProcess.ts')
-  const worker=startTaskProcess(path.resolve('out/main/taskWorker.js'))
+  const worker=startTaskProcess(workerPath)
   t.after(()=>{ worker.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:5}) })
   const state=load('src/main/runtime/taskWorkflow.ts').newWorkflow()
   const controller=new AbortController()
@@ -108,4 +108,27 @@ test('old worker excludes a new release before migration, history and claimed sl
   finally{db.close()}
   assert.deepEqual(structuredClone(rows[0]._workflow.events),state.events)
   assert.equal(rows.filter(t=>t.scheduledAt===due).length,1)
+})
+
+test('worker dispatches the planned source read through the normal checkpoint before synthesis', async t => {
+  // Exercise the current worker source even when out/ still contains an earlier build.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-source-worker-'))
+  const entry = path.join(dir, 'worker.mjs')
+  const loader = new URL('./lib/load-typescript.mjs', import.meta.url)
+  fs.writeFileSync(entry, `import {createTsLoader} from ${JSON.stringify(loader.href)}
+    createTsLoader()('src/main/taskWorker.ts')`)
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}))
+  const f = fixture(t, entry)
+  f.host.initialCalls = () => [{id:'initial',type:'function',function:{name:'fetch_url',arguments:'{"url":"https://github.com/trending?since=daily"}'}}]
+  f.host.model = async messages => {
+    const last = messages.at(-1)
+    if (last.role === 'user') return {content:'plan',toolCalls:[]}
+    assert.equal(last.role, 'tool')
+    assert.equal(last.tool_call_id, 'initial')
+    assert.equal(last.content, 'ok')
+    return {content:'verified',toolCalls:[]}
+  }
+  assert.equal(await f.worker.run(f.state,f.host),'verified')
+  assert.equal(f.writes(),1)
+  assert.equal(f.reload().receipts.initial,'ok')
 })

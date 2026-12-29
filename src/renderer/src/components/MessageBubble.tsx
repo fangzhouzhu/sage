@@ -1,6 +1,7 @@
 import { TaskControls } from './TaskControls'
 import { getTaskMessageContent, isSchedulePrompt, isTaskPrompt } from '../taskChat'
 import { ChatQuotes, splitQuotes } from './ChatQuotes'
+import ReplyLink from './ReplyLink'
 import { UIMessage, OpenUISurface } from './OpenUISurface'
 import { MarkdownPre, AnswerTable } from './AnswerMarkdown'
 import { withMessageBlocks } from './MessageBlocks'
@@ -618,8 +619,8 @@ const MessageBubble: React.FC<Props> = ({
   const resultFiles = React.useMemo(()=>{
     const files = new Set(message.task?.outputFiles)
     for (const {toolName,result} of message.toolResults ?? []) {
-      const path = toolName === 'generate_pptx' ? /^PPT 已生成：([^\r\n]+\.pptx)/i.exec(result)?.[1]
-        : toolName === 'generate_pdf' ? /^PDF 已生成：([^\r\n]+\.pdf)/i.exec(result)?.[1] : undefined
+      const path = toolName === 'generate_pptx' ? /^PPT 已生成：([^\r\n]+\.pptx)(?=\r?\n|$)/i.exec(result)?.[1]
+        : toolName === 'generate_pdf' ? /^PDF 已生成：([^\r\n]+\.pdf)(?=\r?\n|$)/i.exec(result)?.[1] : undefined
       if (path && !outputs.includes(path)) files.add(path)
     }
     return [...files]
@@ -680,16 +681,20 @@ const MessageBubble: React.FC<Props> = ({
   const body = answer || activity?.draft || ''
   const displayContent = isUser || message.isStreaming ? body : presentFiles(body, [...outputs,...resultFiles])
   const diagnostic = message.replyError ? stripPrivateReasoning(message.replyError.message) : visibleReply
-  const failure = !isUser && (message.isError || /^本轮未成功执行命令。模型未返回/.test(displayContent))
-    ? modelFailure(diagnostic) : null
   const retryWithoutTools = shouldRetryWithoutTools(message) || hasRecordedActions(message)
+  const fileReplyError = !isUser && !message.task && message.isError && message.replyError && resultFiles.length > 0
+  const failure = fileReplyError
+    ? ['文件已生成，后续回复未完成', '请核对文件内容和保存位置。\n' + resultFiles.join('\n')]
+    : !isUser && (message.isError || /^本轮未成功执行命令。模型未返回/.test(displayContent))
+      ? modelFailure(diagnostic) : null
   const hasTextContent = Boolean(displayContent?.trim())
   const showReplyBody = !failure || Boolean(message.replyError && hasTextContent)
   const attachments = message.attachments ?? []
   const documentAttachments = message.documentAttachments ?? []
   const empty = !hasTextContent && !attachments.length && !outputs.length && !resultFiles.length && !message.fileChanges?.length
   const interrupted = message.isStopped || reply.truncated || (failure && showReplyBody && hasTextContent)
-  const recovery = failure && diagnostic.startsWith('定时任务创建失败：') ? null : interrupted ? '继续回答' : failure || empty ? '重试' : null
+  const recovery = failure && diagnostic.startsWith('定时任务创建失败：') ? null : interrupted ? '继续回答'
+    : fileReplyError && retryWithoutTools ? '仅重试回复' : failure || empty ? '重试' : null
   const duration = replyDuration(message)
   const items: AppMenuItem[] = []
   if (message.modelInfo || duration !== undefined) items.push({ label: '回答详情', icon: 'info', onSelect: () => setPanel('回答详情') })
@@ -784,29 +789,14 @@ const MessageBubble: React.FC<Props> = ({
                       </button>
                     )
                   },
-                  a({ href, children, ...props }) {
+                  a({ href, children }) {
                     if (href && matchingOutput(href, outputs)) return <>{children}</>
                     const path = href && localPath(href)
                     if (path) return onPreviewFile
                       ? <button type="button" className={styles.outputLink} onClick={() => onPreviewFile({ filePath: path })}>{children}</button>
                       : <>{children}</>
                     if (!href || !/^(https?:|mailto:)/i.test(href)) return <>{children}</>
-                    return (
-                      <a
-                        href={href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={(event) => {
-                          event.preventDefault()
-                          if (href) {
-                            window.open(href, '_blank', 'noopener,noreferrer')
-                          }
-                        }}
-                        {...props}
-                      >
-                        {children}
-                      </a>
-                    )
+                    return <ReplyLink href={href}>{children}</ReplyLink>
                   },
                   pre: MarkdownPre,
                   table: AnswerTable,

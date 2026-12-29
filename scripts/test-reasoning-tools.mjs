@@ -88,3 +88,29 @@ test('chat streaming retries a transient response on the same model before emitt
   assert.equal(retries[0].reason, 'HTTP 503')
   assert.deepEqual(requests.map(request => request.model), ['fixture-model', 'fixture-model'])
 })
+
+test('reply filter handles every split point without leaking hidden fragments', () => {
+  const { createAssistantTextStream, markTruncatedReply } = createTsLoader()('src/shared/assistantText.ts')
+  const source = '    a < b<THINK>private <x></think>正文<tool_call>hidden<think>nested</think></tool_call>\n\n\n尾</think><th'
+  const expected = '    a < b正文\n\n\n尾'
+  const check = (chunks, truncated) => {
+    let received = ''
+    const stream = createAssistantTextStream(token => {
+      received += token
+      assert.ok((truncated ? markTruncatedReply(expected) : expected + '<th').startsWith(received))
+    })
+    for (const chunk of chunks) stream.append(chunk)
+    assert.equal(stream.visible(), expected)
+    assert.equal(received, expected)
+    assert.equal(stream.finish(truncated), truncated ? markTruncatedReply(expected) : expected + '<th')
+    assert.equal(received, stream.visible())
+  }
+  for (let i = 0; i <= source.length; i++) check([source.slice(0, i), source.slice(i)], false)
+  check([...source], true)
+  for (const tag of ['<think>', '<tool_call>']) {
+    const stream = createAssistantTextStream(token => assert.equal(token, 'safe'))
+    stream.append('safe' + tag)
+    stream.append('private')
+    assert.equal(stream.finish(), 'safe')
+  }
+})

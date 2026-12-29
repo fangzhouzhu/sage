@@ -1,13 +1,29 @@
-.split { display:flex; position:relative; flex:1; min-height:0; min-width:0; container-type:inline-size; }
+.split { display:flex; position:relative; flex:1; min-height:0; min-width:0; container:workspace / inline-size; }
 .chat { display:flex; flex-direction:column; flex:1; min-width:0; }
 .panel, .page { color:var(--ui-color-body); background:var(--ui-surface-card); font-size: var(--ui-font-size); overflow:auto; line-height:1.65; }
 .resize { position:absolute; top:0; bottom:0; width:6px; touch-action:none; cursor:col-resize; z-index:5; }
 .resize[data-side=left] { right:0; }
-.resize[data-side=right] { left:0; }
-.resize[data-side=left]:active { outline:none; }
-.resize:focus-visible:not(:active),
-.resize[data-side=right]:is(:hover,:active) { background:color-mix(in srgb,var(--ui-color-accent) 30%,transparent); }
-.panel { display:flex; flex-direction:column; container-type:inline-size; position:relative; overflow:hidden; width:min(var(--panel-width,380px), 100% - 500px); border-left:1px solid var(--ui-border); z-index:3; }
+.resize[data-side=right] {
+  left:0;
+  width:10px;
+  -webkit-app-region:no-drag;
+  outline-offset:-2px;
+}
+.resize[data-side=right]::before {
+  content:'';
+  position:absolute;
+  inset:0 auto 0 0;
+  width:1px;
+  background:var(--ui-border);
+}
+.resize[data-side=right]:focus-visible:not(:active)::before {
+  width:3px;
+  background:var(--ui-color-accent);
+}
+.panel:has(.resize:active) :is(webview,iframe) { pointer-events:none; }
+.resize:active { outline:none; }
+.resize[data-side=left]:focus-visible:not(:active) { background:color-mix(in srgb,var(--ui-color-accent) 30%,transparent); }
+.panel { display:flex; flex-direction:column; container-type:inline-size; position:relative; overflow:hidden; width:var(--panel-width,720px); z-index:3; }
 .page { flex:1; padding:24px clamp(18px,4vw,56px); }
 .page > * { max-width:1000px; margin-inline:auto; }
 .page > .muted { margin-block:12px 18px; }
@@ -78,15 +94,8 @@
 .browserError { position:absolute; top:12px; left:12px; right:12px; margin:0; padding:8px 12px; border-radius:6px; color:var(--ui-color-danger); background:var(--ui-surface-card); box-shadow:var(--ui-shadow-md); }
 .image { max-width:100%; border:1px solid var(--ui-border); border-radius:8px; background:var(--ui-surface-card-soft); }
 .body progress { display:block; width:100%; height:6px; accent-color:var(--ui-color-accent); margin-block:10px; }
-.panel[data-chat=true] { width: min(var(--panel-width, 50%), max(50%, 100% - 500px)); }
-@container (min-width: 641px) and (max-width: 850px) {
-  .chat:has(+ .panel[data-chat=true]) { display:flex; }
-  .panel[data-chat=true] { border-left:1px solid var(--ui-border); width:50%; }
-}
-@container (max-width: 640px) {
-  .panel[data-chat=true] { width:100%; }
-}
-@container (max-width: 850px) {
+/* The handle lives inside another size container (the panel itself). */
+@container workspace (max-width: 640px) {
   .chat:has(+ .panel), .panel .resize { display:none; }
   .panel { width:100%; border-left:0; }
 }

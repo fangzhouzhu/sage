@@ -35,6 +35,16 @@ export function registerWorkbenchIpcHandlers(
   dependencies: WorkbenchIpcDependencies,
 ): void {
   registerWorkspaceIpcHandlers();
+  ipcMain.handle('workbench:site-icon', async (event, origin: string) => {
+    assertMainFrame(event);
+    const { siteIcon } = await import('../runtime/siteIcon');
+    return siteIcon(origin);
+  });
+  ipcMain.handle('workbench:link-preview', async (event, address: string) => {
+    assertMainFrame(event);
+    const { previewLink } = await import('../runtime/linkPreview');
+    return previewLink(address);
+  });
   ipcMain.handle("settings:get-wechat-bot", async () => {
     return getWechatBotSettings();
   });

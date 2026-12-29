@@ -1,6 +1,6 @@
 import { retainTurn, replayTurn } from './planReplay';
 import type { CompatibleMessage, CompatibleToolDefinition, CompatibleResponseMetadata, CompatibleToolCall } from '../openaiCompatible';
-import { fetchModelResponse, ModelTransportError, type ModelRetryNotice } from './modelTransport';
+import { fetchModelResponse, modelRequestBody, ModelTransportError, type ModelRetryNotice } from './modelTransport';
 export const CHATGPT_PLAN_PROVIDER = 'ChatGPT Plan';
 const BASE = 'https://api.openai.com/v1';
 
@@ -93,7 +93,14 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
 export async function invokeChatGPTPlan(ref:string,model:string,messages:CompatibleMessage[],tools:CompatibleToolDefinition[]|undefined,options:StreamOptions){
   const { planAccessToken, planFetch } = await import('./chatgptPlanAuth');
   const accessToken=await planAccessToken(ref);
-  const response=await fetchModelResponse(BASE+'/responses',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:JSON.stringify(buildPlanBody(model,messages,tools,ref)),signal:options.signal},options.onRetry,true,planFetch);
-  if(!response.ok){const e=await response.json().catch(()=>({})) as {error?:{code?:string}};throw new Error('ChatGPT 订阅请求失败 (HTTP '+response.status+')'+(e.error?.code?' · '+e.error.code:'')+'。请检查 ChatGPT 授权和使用额度。');}
+  const response=await fetchModelResponse(BASE+'/responses',{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:modelRequestBody(buildPlanBody(model,messages,tools,ref)),signal:options.signal},options.onRetry,true,planFetch);
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    const code = data?.error?.code;
+    const detail = typeof code === 'string' && /^[\w.-]{1,80}$/.test(code) ? ' · ' + code : '';
+    const hint = response.status === 400 ? '模型服务未接受本次请求。'
+      : [401, 403, 429].includes(response.status) ? '请检查 ChatGPT 授权和使用额度。' : '';
+    throw new Error('ChatGPT 订阅请求失败 (HTTP ' + response.status + ')' + detail + '。' + hint);
+  }
   return readPlanStream(response,options,{ref,model});
 }

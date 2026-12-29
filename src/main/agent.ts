@@ -3,17 +3,17 @@ import { deckIntent } from '../shared/artifactRequirements';
 import { resolveTaskStrategy } from './runtime/taskStrategy';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { ConversationModel } from '../shared/conversationModel';
-import { orderedTools } from './runtime/parallelTools';
+import { isWebRead, orderedTools } from './runtime/parallelTools';
 import { connection, ollamaBase } from './runtime/modelGateway';
 import { assertModelAvailable, modelThinkingLevel } from '../shared/modelAvailability';
 import { extractMathExpression } from './queryRouting';
 import type { EvidenceSource } from '../shared/evidence';
 import { prepareHistory } from '../shared/chatContext';
 import { writeAppLog } from './runtime/logger';
-import { AgentRuntime, isMutation, newRun, validBatch } from './runtime/agentRuntime';
+import { AgentRuntime, isMutation, newRun, parseArguments, validBatch } from './runtime/agentRuntime';
 import type { CompatibleToolCall } from './openaiCompatible';
 import { currentProjectRoot, contextNotes } from './runtime/projectContext';
-import { publicPreview } from './runtime/projectWorkflow';
+import { createChatPreview } from './runtime/chatPreview';
 import { chatWithProjectAgent } from './projectAgent';
 import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, requiresToolConfirmation, withToolPermissions } from './runtime/toolPermissions';
 import { createAssistantTextStream, markTruncatedReply, splitTruncatedReply, stripPrivateReasoning } from '../shared/assistantText';
@@ -34,7 +34,7 @@ import {
   type ImageAttachment,
 } from "./openaiCompatible";
 import { buildSkillPrompt } from "./skills";
-import { ModelTransportError, type ModelRetryNotice } from './runtime/modelTransport';
+import { ModelTransportError, toolExcerpt, type ModelRetryNotice } from './runtime/modelTransport';
 import { toAppError } from "./runtime/errors";
 import {
   executeTool,
@@ -1095,7 +1095,7 @@ export async function chatWithAgent(
   signal?: AbortSignal,
   skill?: SkillConfig | null,
   confirmTool?: (request: ToolApprovalRequest) => Promise<boolean>,
-  routeOverride?: Partial<RouteConfig> & { webOnly?: boolean; session?: string; onPreview?: (text: string) => void },
+  routeOverride?: Partial<RouteConfig> & { webOnly?: boolean; session?: string; onPreview?: (text: string) => void; onWebStart?: ChatWebTools['onWebStart'] },
   attachments: ImageAttachment[] = [],
 ): Promise<string> {
   const route: RouteConfig = {
@@ -1193,14 +1193,22 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   };
   const runBatch = async (calls: CompatibleToolCall[], append: (id: string, content: string) => void) => {
     if (!validBatch(calls)) throw new Error('模型返回了无效或重复的工具调用，未执行这一批。');
-    await orderedTools(calls, signal, dispatch, (call, value, buffered) => {
-      if (!buffered) return append(call.id, value);
-      let args: unknown;
-      try { args = JSON.parse(call.function.arguments); } catch { args = {}; }
-      onToolCall(call.function.name, args);
-      onToolResult(call.function.name, value);
+    // Publish web receipts to their own UI rows immediately. The model and
+    // older callbacks still receive the complete batch in request order.
+    const start = routeOverride?.onWebStart;
+    await orderedTools(calls, signal, async (call, buffered) => {
+      const finish = buffered && isWebRead(call.function.name)
+        ? start?.(call.function.name, parseArguments(call.function.arguments) ?? {}) : undefined;
+      const result = await dispatch(call, buffered);
+      finish?.(result);
+      return result;
+    }, (call, value, buffered) => {
+      if (buffered && !(start && isWebRead(call.function.name))) {
+        onToolCall(call.function.name, parseArguments(call.function.arguments) ?? {});
+        onToolResult(call.function.name, value);
+      }
       append(call.id, value);
-    }, () => cancelled, () => !requiresToolConfirmation('fetch_url'));
+    }, () => cancelled, name => !requiresToolConfirmation(name));
   };
   const preResults = webOnly ? [] : await preCallTools(history, userMessage, runBatch);
   signal?.throwIfAborted();
@@ -1283,24 +1291,13 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       const stream = webOnly ? createAssistantTextStream(onToken) : undefined;
       let streamed = false;
       // A tool round may still become an action. Only commit its final answer to history.
-      const preview = plan?.strict ? undefined : routeOverride?.onPreview;
-      let pending = '', lastPreview = '', nextPreviewAt = 0;
+      const preview = !stream && !plan?.strict && routeOverride?.onPreview
+        ? createChatPreview(routeOverride.onPreview, signal) : undefined;
       const onContent = (chunk: string) => {
         if (stream) {
           streamed = true;
           stream.append(chunk);
-          return;
-        }
-        if (!preview || lastPreview.length >= 8000) return;
-        pending += chunk;
-        const now = Date.now();
-        if (now < nextPreviewAt) return;
-        nextPreviewAt = now + 100;
-        const visible = publicPreview(pending);
-        if (visible && visible !== lastPreview) {
-          lastPreview = visible;
-          preview(visible);
-        }
+        } else preview?.append(chunk);
       };
       const response = await runtime.stream((signal, onActivity) => invokeOpenAICompatibleChat({
         onActivity,
@@ -1313,7 +1310,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
         thinkingLevel: onlineThinkingLevel(route.model),
         onRetry: notice => onToolCall('model_retry', { attempt: notice.attempt + 1, limit: notice.limit }),
         signal,
-      })).catch((error: unknown) => {
+      })).finally(() => preview?.close()).catch((error: unknown) => {
         if (!(error instanceof ModelTransportError) ||
           !/^HTTP_(400|422)$/.test(error.code) ||
           !/(?:function|tool)[ _-]*call(?:ing)?s? (?:is |are )?not supported|does not support (?:function|tool)[ _-]*call/i.test(error.message)) throw error;
@@ -1329,7 +1326,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
             role: 'user',
             content: [
               '本轮无法继续调用工具。根据已有结果回答，缺少数据时说明限制。实时信息和操作结果只能依据实际的工具结果，禁止推测或声称已完成未执行的操作。',
-              ...toolResults.map(result => String(result.content ?? '').slice(0, 3000)),
+              ...toolResults.map(result => toolExcerpt(String(result.content ?? ''), 3000)),
             ].join('\n\n'),
           },
         ];
@@ -1406,14 +1403,14 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       {
         role: "user",
         content:
-          "请根据上面的工具搜索结果，给出一个清晰的中文总结回答，不要重复工具调用内容。",
+          "请根据本轮工具结果给出清晰的中文总结，不要重复工具调用内容。文件保存位置以写入成功的回执为准。若与要求的位置不同，说明实际位置和未完成的部分。",
       },
       // 把 tool 结果摘要注入进来
       ...messages
         .filter((m) => m.role === "tool")
         .map((m, idx) => ({
           role: "user" as const,
-          content: `工具结果 ${idx + 1}：${(m.content || "").slice(0, 1200)}`,
+          content: `工具结果 ${idx + 1}：${toolExcerpt(String(m.content ?? ''), 1200)}`,
         })),
     ];
 
@@ -1584,6 +1581,7 @@ export async function draftWithChatModel(systemPrompt: string, request: string, 
 }
 
 type ChatWebTools = {
+  onWebStart?: (name: string, input: unknown) => (result: string) => void;
   onToolCall: (name: string, input: unknown) => void;
   onToolResult: (name: string, result: string) => void;
   confirmTool: (request: ToolApprovalRequest) => Promise<boolean>;
@@ -1609,7 +1607,7 @@ export async function chatStream(
     if (enabledToolNames.includes("web_search")) {
       return withToolPermissions({ ...getToolPermissions(), enabledToolNames }, () =>
         chatWithAgent(history, userMessage, onToken, webTools.onToolCall, webTools.onToolResult,
-          signal, skill, webTools.confirmTool, { provider, model: modelName, webOnly: true }));
+          signal, skill, webTools.confirmTool, { provider, model: modelName, webOnly: true, onWebStart: webTools.onWebStart }));
     }
   }
 

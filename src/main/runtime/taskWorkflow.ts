@@ -18,6 +18,7 @@ export interface WorkflowHost {
   planPrompt: string;
   originalPrompt?: string;
   needsEvidence?(): boolean;
+  initialCalls?(): CompatibleToolCall[];
   signal?: AbortSignal;
   model(messages: CompatibleMessage[], tools: boolean, maxTokens: number, signal: AbortSignal, activity: () => void): Promise<WorkflowModelResult>;
   execute(name: string, args: Record<string, unknown>, signal: AbortSignal): Promise<string | { result: string; status?: 'cancelled' | 'completed' }>;
@@ -91,6 +92,10 @@ export async function runWorkflow(state: WorkflowState, host: WorkflowHost): Pro
       ? '按计划完成原任务，直接交付用户要求的答案或产物，不强制搜索或引用。'
       : '按计划执行。完成采集后输出带来源的结果，不在采集阶段生成 PDF/PPT。';
     state.messages = [{ role: 'system', content: host.system() }, { role: 'user', content: `${host.originalPrompt ?? host.planPrompt}\n\n执行计划：\n${state.plan}\n${instruction}` }];
+    // Persist known source reads alongside the plan. They use the same dispatch,
+    // approvals, cancellation and resume checks as model-requested calls.
+    const initial = host.initialCalls?.();
+    if (initial?.length) state.messages.push({ role: 'assistant', content: '', tool_calls: initial });
     await host.event('plan', '执行计划', state.plan);
     await enter('working');
   }

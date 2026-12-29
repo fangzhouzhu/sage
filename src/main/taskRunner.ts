@@ -49,6 +49,7 @@ import { findTaskConversation, taskConversationLinks, getAgentProfile } from './
 import { withToolPermissions, filterAllowedTools, describeAllowedTools } from './runtime/toolPermissions';
 import { artifactPathFromToolResult, resolveArtifactRequirements, verifyTaskArtifacts, type ArtifactRequirements, type TaskVerification } from './runtime/artifactValidation';
 
+import { githubDailyUrl } from './runtime/githubTrending';
 import { resolveTaskStrategy, describeTaskStrategy, collectTaskEvidence, evaluateTaskEvidence, TaskEvidenceError, type TaskStrategy, type TaskEvidence } from './runtime/taskStrategy';
 
 // ─── 类型 ─────────────────────────────────────────────────────────────────────
@@ -594,7 +595,7 @@ ${describeTaskStrategy(strategy)}
 ${describeAllowedTools()}
 ${taskNeedsFileOutput(prompt) ? '仅生成用户明确要求的文件格式，正文必须来自本次任务结果，不使用行业固定模板。' : '直接输出文本，不调用文档生成工具，不制造用户未要求的文件。'}
 法律适用地区、医疗个体条件、金融市场等关键事实不明时，可以先完成不依赖这些信息的部分。创建后自主完成，不要求用户补充输入。可合理选择的范围需明确说明假设；无法推断的个人事实不得编造，完成可执行部分并列出限制。不得假设所有用户都在同一地区。
-研究步骤：拆解问题 -> 搜索线索 -> 抓取原文 -> 核对时间/范围/冲突 -> 形成带引用的结论。
+${strategy.githubDailyTop ? '系统会先抓取当日官方榜单。取得完整榜单后直接按需求简要总结，不必检索历史归档、额外榜单或重复抓取。' : '研究步骤：拆解问题 -> 搜索线索 -> 抓取原文 -> 核对时间/范围/冲突 -> 形成带引用的结论。'}
 研究时把宽泛查询拆成具体对象、事件或机构，找不到原文就换关键词或站点继续。需要 PPT 时，使用简洁的二级标题组织内容，每个对象一节，写清日期、关键参数和可点击的原文链接。尽量使用短要点，必要时用表格比较。
 文档交付时主动判断视觉材料是否帮助理解。介绍外观、作品、地点或解释图表时，优先从 fetch_url 返回的图片候选中选取相关图片；纯文字分析不强行配图。仅在图片 alt、图注及页面上下文可确认对应关系时采用；无法确认则说明未取得合适配图，不声称已进行视觉核验。图片候选不是图意证明，不把站点标志、分享封面或无关图片标成特定对象。用 ![准确的图注](图片URL "来源页面URL") 将已选图片放在相应段落，来源必须是已抓取页面。不要臆造图片地址，PDF 最多选取 8 张，PPT 每页可选一张。用户要求不配图时遵守。
 工具失败时可以更换查询或来源，不重复同一失败操作；证据不足时说明限制，不能编造成功或输出虚假的完整报告。
@@ -861,6 +862,10 @@ async function runTaskWithOpenAI(task: Task, model: string, provider: import("./
     planPrompt: buildTaskPlanPrompt(task.prompt),
     originalPrompt: task.prompt,
     needsEvidence: () => !!task.strategy?.evidenceRequired,
+    initialCalls: () => task.strategy?.githubDailyTop ? [{
+      id: `research-${uuidv4()}`, type: 'function',
+      function: { name: 'fetch_url', arguments: JSON.stringify({ url: githubDailyUrl, maxLength: 10000, publicOnly: true }) },
+    }] : [],
     model: (messages, tools, maxTokens, signal, onActivity) => invokeTaskModel(task, { signal, onActivity, onContent: () => {}, settings, model, messages, maxTokens, preserveMessages: true,
       thinkingLevel,
       tools: tools ? getTaskToolDefinitions() : undefined,
@@ -890,7 +895,10 @@ async function runTaskWithOpenAI(task: Task, model: string, provider: import("./
     recordTool: (name, _args, result) => {
       if (name !== 'fetch_url') return;
       const item = collectTaskEvidence(result, task.strategy!);
-      if (item && !evidence.some(existing => existing.url === item.url)) evidence.push(item);
+      if (!item) return;
+      const index = evidence.findIndex(existing => existing.url === item.url);
+      if (index < 0) evidence.push(item);
+      else if ((item.rankedRepos?.length ?? 0) > (evidence[index].rankedRepos?.length ?? 0)) evidence[index] = item;
     },
     check: answer => {
       const question = /^INPUT_REQUIRED:\s*([\s\S]+)/i.exec(answer.trim())?.[1];

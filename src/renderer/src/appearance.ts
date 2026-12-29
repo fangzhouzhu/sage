@@ -1,6 +1,6 @@
 import { palettes, resolvePalette } from './palette'
 import { legacyProfile } from '../../shared/legacyProfile'
-import { isAppearancePalette, WINDOW_PALETTES, type AppearancePalette } from '../../shared/appearance'
+import { isWindowZoom, isAppearancePalette, WINDOW_PALETTES, type AppearancePalette } from '../../shared/appearance'
 
 export type AppearanceTheme = 'system' | 'light' | 'dark'
 export const ACCENT_COLORS = {
@@ -43,6 +43,7 @@ export type AppearancePreferences = {
   darkAccent: string | null
   lightForeground: string
   darkForeground: string
+  zoomPercent: number
   uiFontSize: number
   fontSize: number
   codeFontSize: number
@@ -66,6 +67,7 @@ export const DEFAULT_APPEARANCE: Readonly<AppearancePreferences> = {
   darkAccent: null,
   lightForeground: '#3D3D3D',
   darkForeground: '#E5E8EC',
+  zoomPercent: 100,
   uiFontSize: 14,
   fontSize: 14,
   codeFontSize: 12,
@@ -132,6 +134,7 @@ function readAppearance(): AppearancePreferences {
     darkAccent: isHexColor(saved.darkAccent) ? saved.darkAccent : null,
     lightForeground: isHexColor(saved.lightForeground) ? saved.lightForeground : DEFAULT_APPEARANCE.lightForeground,
     darkForeground: isHexColor(saved.darkForeground) ? saved.darkForeground : DEFAULT_APPEARANCE.darkForeground,
+    zoomPercent: isWindowZoom(saved.zoomPercent) ? saved.zoomPercent : DEFAULT_APPEARANCE.zoomPercent,
     uiFontSize: readSize('uiFontSize', saved.uiFontSize),
     fontSize: readSize('fontSize', fontSize),
     codeFontSize: readSize('codeFontSize', saved.codeFontSize),
@@ -198,8 +201,19 @@ export function prefersReducedMotion() {
   return appearance.reduceMotion || systemMotion.matches
 }
 
+const listeners = new Set<() => void>()
+export function subscribeAppearance(listener: () => void) {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
 export function initializeAppearance() {
   applyAppearance()
+  window.electronAPI?.onWindowZoom?.(zoomPercent => {
+    if (isWindowZoom(zoomPercent) && zoomPercent !== appearance.zoomPercent)
+      saveAppearance({ ...appearance, zoomPercent })
+  })
+  window.electronAPI?.setWindowZoom?.(appearance.zoomPercent)
   systemTheme.addEventListener('change', () => {
     if (appearance.theme === 'system') applyTheme()
   })
@@ -224,11 +238,18 @@ export function updateAppearance(patch: Partial<AppearancePreferences>) {
         next[source] = next.accent === 'default' ? 'theme' : next.accent
     }
   }
-  appearance = next
+  if (!isWindowZoom(next.zoomPercent)) next.zoomPercent = appearance.zoomPercent
+  if (next.zoomPercent !== appearance.zoomPercent) window.electronAPI?.setWindowZoom?.(next.zoomPercent)
+  saveAppearance(next)
   applyAppearance()
+  return appearance
+}
+
+function saveAppearance(next: AppearancePreferences) {
+  appearance = next
   try {
     localStorage.setItem(storageKey, JSON.stringify(appearance))
     savedLocally = true
   } catch { savedLocally = false }
-  return appearance
+  for (const listener of listeners) listener()
 }

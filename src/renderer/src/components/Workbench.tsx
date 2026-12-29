@@ -555,7 +555,7 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
   }, [active])
 
   return <aside className={styles.panel} data-maximized={maximized} data-chat={showingChat} aria-label="对话工作区">
-    <PanelResize side="right" label="调整工作区宽度" min={320} max={1000} initial={720} />
+    <PanelResize side="right" label="调整工作区宽度" min={320} initial={720} />
     <header className={styles.browserTabs}>
       <div ref={strip} className={styles.strip} role="tablist" aria-label="工作区标签页"
         onWheel={event => { if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY }}>

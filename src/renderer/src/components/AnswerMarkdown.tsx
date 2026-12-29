@@ -73,11 +73,15 @@ const CodeBody = React.memo(function CodeBody({ language, code }: { language: st
 })
 
 
+export const ScrollableTable: NonNullable<Components['table']> = ({ children }) => (
+  <div className={styles.tableScroll} role="region" aria-label="表格" tabIndex={0}><table>{children}</table></div>
+)
+
 // Only promote plain cells. Keep links, citations, formatting, and incomplete
 // rows intact in the original Markdown table.
 export const AnswerTable: NonNullable<Components['table']> = ({node,children}) => {
   const view = useContext(UIMessage)?.answerView
-  const fallback = <div className={styles.tableScroll} role="region" aria-label="表格" tabIndex={0}><table>{children}</table></div>
+  const fallback = <ScrollableTable>{children}</ScrollableTable>
   if (!node || !view || !['weather','bar','line'].includes(view)) return fallback
   const rows: string[][] = []
   for (const group of node.children) {

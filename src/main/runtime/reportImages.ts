@@ -12,6 +12,7 @@ const MAX_BYTES = 3 * 1024 * 1024;
 function decode(text: string): string {
   return markdown.utils.unescapeAll(text).replace(/\s+/g, ' ').trim();
 }
+export { attribute as htmlAttribute };
 function attribute(tag: string, name: string): string {
   const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tag);
   return decode(match?.[1] ?? match?.[2] ?? match?.[3] ?? '');
