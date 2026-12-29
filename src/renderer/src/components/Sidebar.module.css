@@ -98,8 +98,6 @@
 .convStatus { flex-shrink: 0; width: 16px; height: 16px; margin-right: 2px; display: inline-flex; align-items: center; justify-content: center; color: var(--ui-color-accent); }
 .convStatus[data-state='done']::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ui-color-accent); opacity: .9; }
 .convStatus[data-state='streaming'] { color: var(--ui-inactive-ink); }
-.taskMark { display: inline-flex; flex: none; margin-inline-end: 4px; color: var(--ui-color-muted); }
-.active .taskMark { color: inherit; }
 .pinMark { flex-shrink: 0; display: inline-flex; margin-right: 2px; color: var(--ui-color-muted); }
 .emptyText { color: var(--ui-color-muted); font-size: 12px; padding: 8px 12px; }
 .footer {

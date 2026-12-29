@@ -245,22 +245,11 @@ async function verify(url, output) {
     await js('Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="打开聊天").focus()')
     await key('Enter', 13)
     assert.equal(await js('window.active'), 'schedule-brief')
-    const currentClock = 'document.querySelector("#recent-list button[aria-current=page] [aria-label=定时任务]")'
-    const assertTaskMark = async (row, label) => {
-      assert.ok(await js(`(() => {
-        const row = document.querySelector('${row}')
-        const icon = row.querySelector('[role=img][aria-label="${label}"]')
-        if (!icon || icon !== row.lastElementChild || icon.tabIndex >= 0) return false
-        const bounds = row.getBoundingClientRect()
-        const mark = icon.getBoundingClientRect()
-        return mark.width === 12 && mark.height === 12 &&
-          Math.abs(bounds.top + bounds.height / 2 - mark.top - mark.height / 2) < 1 &&
-          bounds.right - mark.right >= 0 && bounds.right - mark.right <= 10 &&
-          icon.previousElementSibling.getBoundingClientRect().right <= mark.left
-      })()`), label + '图标应在会话行右侧居中，且不遮挡其他状态')
+    const assertNoTaskMark = async row => {
+      assert.equal(await js(`${row}.querySelectorAll('[aria-label=定时任务], [aria-label=历史任务]').length`), 0)
     }
-    const currentRow = '#recent-list button[aria-current=page]'
-    await assertTaskMark(currentRow, '定时任务')
+    const currentRow = 'document.querySelector("#recent-list button[aria-current=page]")'
+    await assertNoTaskMark(currentRow)
     assert.ok(await js('document.body.innerText.includes("由定时任务发送") && document.body.innerText.includes("用时 39秒")'))
     assert.equal(await js('document.querySelector(".markdown-body strong").textContent'), '简报')
     await js('window.nextRun = {...oldRun, id:"second", createdAt:Date.now(), updatedAt:Date.now(), status:"running", attempts:[], steps:[{id:"plan", type:"plan", label:"制定执行计划",content:"收集新闻并汇总"}], result:""};pushRun(nextRun)')
@@ -333,7 +322,7 @@ async function verify(url, output) {
     assert.equal(await js('createdPlans[0].plan.prompt'), '汇总AI和机器人相关的信息')
     const destination = await js('window.active')
     assert.ok(destination && destination !== 'schedule-tech')
-    await assertTaskMark(currentRow, '定时任务')
+    await assertNoTaskMark(currentRow)
     assert.equal(await js('createdPlans[0].conversationId'), destination)
     assert.equal(await js('sent.length'), sentBefore)
     assert.ok(await js('document.body.innerText.includes("已创建定时任务")'))
@@ -343,8 +332,7 @@ async function verify(url, output) {
     assert.ok(await js('document.body.innerText.includes("今日机器人简报") && document.body.innerText.includes("已创建定时任务")'))
     await js('electronAPI.automation.list=async()=>[plan];refreshPlans()')
     await wait()
-    assert.ok(await js('!' + currentClock))
-    assert.ok(await js('!document.querySelector("#recent-list button[aria-current=page] [aria-label=历史任务]")'))
+    await assertNoTaskMark(currentRow)
     assert.equal(await js(main + '.value'), '')
     await js('window.electronAPI.automation.change = async () => {throw new Error("无法保存计划")};void 0')
     await js(main + '.focus()')
@@ -366,25 +354,24 @@ async function verify(url, output) {
       attempts:[{startedAt:Date.now()-12000,endedAt:Date.now()}]};pushRun(reportDone);pushRun(reportDone)`)
     await wait()
     assert.equal(await js('window.active'), destination)
-    const reportRow = '#recent-list button:has([aria-label=历史任务])'
-    assert.ok(await js('document.querySelector("#recent-list button:has([aria-label=历史任务]) [title=有新回复未读]") !== null'))
-    await assertTaskMark(reportRow, '历史任务')
+    const reportRow = 'Array.from(document.querySelectorAll("#recent-list button")).find(row => row.textContent.includes("普通报告"))'
+    assert.ok(await js(`!!${reportRow}.querySelector('[title=有新回复未读]')`))
+    await assertNoTaskMark(reportRow)
     const togglePin = async () => {
-      await js(`document.querySelector('${reportRow}').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))`)
+      await js(`${reportRow}.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true}))`)
       await wait()
       await js('Array.from(document.querySelectorAll("[role=menuitem]")).find(b=>b.textContent.includes("置顶")).click()')
       await wait()
     }
     await togglePin()
-    assert.ok(await js('!!document.querySelector("#recent-list button:has([aria-label=历史任务]) [title=已置顶]")'))
-    await assertTaskMark(reportRow, '历史任务')
+    assert.ok(await js(`!!${reportRow}.querySelector('[title=已置顶]')`))
+    await assertNoTaskMark(reportRow)
     await togglePin()
-    await js("document.querySelector('" + reportRow + "').focus()")
+    await js(`${reportRow}.focus()`)
     await key('Enter', 13)
     assert.equal(await js('window.active'), 'task-report')
-    assert.ok(await js('!' + currentClock))
-    await assertTaskMark(currentRow, '历史任务')
-    await capture(theme + '-task-marks')
+    await assertNoTaskMark(currentRow)
+    await capture(theme + '-task-conversations')
     assert.ok(await js('document.body.innerText.includes("历史任务") && document.body.innerText.includes("用时 12秒")'))
     assert.equal(await js('document.querySelector(".markdown-body strong").textContent'), '报告结论')
     await js(main + '.select()')
