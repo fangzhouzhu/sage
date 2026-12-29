@@ -19,7 +19,6 @@ type Props = {
   activity: ReturnType<typeof replyActivity>
   duration?: number
   hasText: boolean
-  request?: Message
   projectMode: boolean
   awaitingApproval?: boolean
 }
@@ -29,6 +28,8 @@ const toolLabels: Record<string, string> = {
   web_search: '联网搜索',
   fetch_url: '网页抓取',
   calculator: '计算器',
+  generate_pdf: '生成 PDF',
+  generate_pptx: '生成演示文稿',
   unit_convert: '单位换算',
   read_file: '读取文件',
   write_file: '写入文件',
@@ -178,20 +179,21 @@ const WebStep = React.memo(function WebStep({ result, target, status, reading }:
   </details>
 })
 
-function SearchGroup({ searches, reading }: { searches: Search[]; reading: boolean }) {
+function SearchGroup({ searches, reading, compact }: { searches: Search[]; reading: boolean; compact?: boolean }) {
+  const [expanded, setExpanded] = useState(!compact)
   const pending = searches.filter(item => item.operation.status === 'pending').length
   const failed = searches.filter(item => item.operation.status === 'failed').length
   const action = reading ? '读取' : '搜索'
-  return <details className={styles.searches} open>
+  return <details className={styles.searches} open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
     <summary>
       <AppIcon name={reading ? 'globe' : 'search'} size={15} />
-      <span>{pending ? '正在' : '已'}{action}网页 {searches.length} 次{failed > 0 && ' · ' + failed + ' 次失败'}</span>
+      <span role={pending ? 'status' : undefined}>{pending ? '正在' : '已'}{action}网页 {pending ? (searches.length - pending) + '/' + searches.length : searches.length + ' 次'}{failed > 0 && ' · ' + failed + ' 次失败'}</span>
       <AppIcon name="chevronRight" size={13} />
     </summary>
-    <div className={styles.indent}>
+    {expanded && <div className={styles.indent}>
       {searches.map(item => <WebStep key={item.index} target={item.operation.target}
         status={item.operation.status} result={item.result} reading={reading} />)}
-    </div>
+    </div>}
   </details>
 }
 
@@ -253,19 +255,7 @@ function LayoutPreview({ message, onPreviewFile }: Pick<Props, 'message' | 'onPr
   </details>
 }
 
-function initialStatus(request: Message, project: boolean) {
-  const text = request.content.slice(0, 500)
-  if (request.documentAttachments?.length || request.ragContextId) return '我会先对照资料，再回答你的问题。'
-  if (request.attachments?.length) return '我会先查看图片，再结合你的要求回答。'
-  if (/慢|卡顿|性能|延迟|提速/.test(text)) return '我会先排查耗时环节，再看怎么提速。'
-  if (/报错|故障|修复|异常|失败|bug/i.test(text)) return '我会先定位出错的原因，再看怎么修复。'
-  if (/对比|比较|区别/.test(text)) return '我会先梳理差异，再说明各自适合的场景。'
-  if (/总结|概括|摘要/.test(text)) return '我会先提取重点，再整理成摘要。'
-  if (/实现|重构|新增|修改|优化/.test(text)) return '我会先梳理需求，再确定改动范围。'
-  return project ? '我会结合项目上下文分析你的问题。' : '我会先梳理问题，再给出回答。'
-}
-
-function runningStatus({ activity: { model }, hasText, request, projectMode }: Props, rows: Row[]) {
+function runningStatus({ activity: { model }, hasText }: Props, rows: Row[]) {
   if (model?.phase?.startsWith('连接重试')) return model.phase
   if (model?.finalizing) return '正在整理结果'
   const latest = rows.at(-1)
@@ -284,23 +274,12 @@ function runningStatus({ activity: { model }, hasText, request, projectMode }: P
     if (status === 'pending') return '正在执行 ' + label + (target ? ' ' + target : '')
   }
   if (hasText) return '正在回复'
+  if (!rows.length && !model) return '正在准备回复'
   if (model?.phase === '正在准备操作') return model.phase
-  if (!rows.length && request?.role === 'user' && (!model || model.phase === '分析请求')) return initialStatus(request, projectMode)
-  if (model) return '正在思考'
-  return rows.length ? '正在整理工具结果' : '正在等待模型响应'
-}
-
-function Elapsed({ start }: { start: number }) {
-  const [now, setNow] = useState(Date.now)
-  React.useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return <span>已用时 {elapsedLabel(Math.max(0, now - start))}</span>
+  return '正在思考'
 }
 
 function TaskProgress({ task, duration, expanded }: { task: Task; duration?: number; expanded: boolean }) {
-  const running = task.status === 'running'
   const labels = {
     pending: '等待执行', running: expanded ? '执行中' : task.steps.at(-1)?.label || '执行中',
     paused: '已暂停', blocked: '执行中断', waiting_for_approval: '等待审批',
@@ -310,8 +289,7 @@ function TaskProgress({ task, duration, expanded }: { task: Task; duration?: num
   const tone = task.status === 'failed' ? styles.failure : task.status === 'blocked' ? styles.partial : ''
   return <>
     {status && <span role="status" className={`${styles.status} ${tone}`}>{status}</span>}
-    {running && <Elapsed start={task.attempts?.at(-1)?.startedAt ?? task.createdAt} />}
-    {!running && duration !== undefined && <span>用时 {elapsedLabel(duration)}</span>}
+    {task.status !== 'running' && duration !== undefined && <span>用时 {elapsedLabel(duration)}</span>}
     {!status && duration === undefined && task.steps.length > 0 && <span>过程记录</span>}
   </>
 }
@@ -347,29 +325,53 @@ export default function ConversationActivity(props: Props) {
   }, [live])
   const hasDetails = Boolean(task?.steps.length || items.length)
   const expanded = hasDetails && open
-  const { rows, runs } = groupSteps(streaming || expanded ? items : [], streaming)
+  const inline = !task && !projectMode && items.some(item => !item.run && item.note)
+  const visible = inline || streaming || expanded
+  const { rows, runs } = React.useMemo(() => groupSteps(visible ? items : [], streaming), [visible, items, streaming])
   const outcome = !streaming && !message.isError && !message.isStopped && modelResult
     ? readCommandResult(modelResult).taskStatus : undefined
   const heading = <>
     {streaming && <span className={styles.status} role="status">{props.awaitingApproval ? '等待你审批' : runningStatus(props, rows)}</span>}
-    {streaming && message.createdAt != null && <Elapsed start={message.createdAt} />}
     {outcome === 'partial' && (expanded || !hasDetails) && <span className={styles.partial}>部分完成</span>}
     {task && <TaskProgress task={task} duration={duration} expanded={expanded} />}
     {!task && hasDetails && !streaming && <span>{duration === undefined ? '过程记录' : '用时 ' + elapsedLabel(duration)}</span>}
   </>
-  if (!hasDetails) {
-    if (!streaming && outcome !== 'partial' && (!task || (task.status === 'completed' && duration === undefined && !taskOutcome(task)))) return null
-    return <div className={styles.heading}>{heading}</div>
-  }
-  return <details ref={panel} className={styles.activity} open={expanded} aria-label="回答过程" onKeyDown={event => {
+  const closeDetails = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape') return
     const current = (event.target as HTMLElement).closest('details[open]')
     if (!current || !event.currentTarget.contains(current)) return
     event.stopPropagation()
-    if (current === event.currentTarget) setOpen(false)
+    if (current === panel.current) setOpen(false)
     else current.removeAttribute('open')
     current.querySelector('summary')?.focus()
-  }}>
+  }
+  const renderRow = (row: Row) => {
+    if ('note' in row) return <div key={'note-' + row.index} className={styles.note}><StableMarkdown text={row.note} /></div>
+    if ('searches' in row) return <SearchGroup key={row.index} searches={row.searches} reading={row.reading} compact={inline} />
+    if ('operation' in row) return <ToolRow key={row.index} operation={row.operation} result={row.result} />
+    return <React.Fragment key={row.index}>
+      <ActionRow steps={row.steps} message={message} />
+      {row.index === message.layoutPreview?.index && <LayoutPreview message={message} onPreviewFile={onPreviewFile} />}
+    </React.Fragment>
+  }
+  if (inline) {
+    const last = rows.at(-1)
+    const busy = last && ('searches' in last && last.searches.some(item => item.operation.status === 'pending')
+      || 'operation' in last && ['pending', 'note'].includes(last.operation.status)
+      || 'steps' in last && last.steps.some(step => !step.result))
+    return <div className={styles.progress} role="group" aria-label="回答过程" onKeyDown={closeDetails}>
+      {rows.map(renderRow)}
+      {outcome === 'partial' && <span className={styles.partial}>部分完成</span>}
+      {streaming && !props.hasText && (!busy || props.awaitingApproval) &&
+        <div role="status" className={styles.thinking}>{props.awaitingApproval ? '等待你审批' : runningStatus(props, rows)}</div>}
+    </div>
+  }
+  if (!hasDetails) {
+    if (streaming && props.hasText && !props.awaitingApproval && !projectMode) return null
+    if (!streaming && outcome !== 'partial' && (!task || (task.status === 'completed' && duration === undefined && !taskOutcome(task)))) return null
+    return <div className={styles.heading}>{heading}</div>
+  }
+  return <details ref={panel} className={styles.activity} open={expanded} aria-label="回答过程" onKeyDown={closeDetails}>
     <summary className={styles.heading} onClick={event => {
       event.preventDefault()
       setOpen(!expanded)
@@ -379,15 +381,7 @@ export default function ConversationActivity(props: Props) {
     </summary>
     {expanded && <div className={styles.timeline} role="group" aria-label="执行过程">
       {task && <TaskSteps task={task} />}
-      {rows.map(row => {
-        if ('note' in row) return <div key={'note-' + row.index} className={styles.note}><StableMarkdown text={row.note} /></div>
-        if ('searches' in row) return <SearchGroup key={row.index} searches={row.searches} reading={row.reading} />
-        if ('operation' in row) return <ToolRow key={row.index} operation={row.operation} result={row.result} />
-        return <React.Fragment key={row.index}>
-          <ActionRow steps={row.steps} message={message} />
-          {row.index === message.layoutPreview?.index && <LayoutPreview message={message} onPreviewFile={onPreviewFile} />}
-        </React.Fragment>
-      })}
+      {rows.map(renderRow)}
       {projectMode && runs.length > 1 && <div className={styles.index}>
         <ProjectCommandPanel message={message} runs={runs} />
         {!!model?.filesRead && <span>已读 {model.filesRead} 个文件</span>}

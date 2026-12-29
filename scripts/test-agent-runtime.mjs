@@ -83,7 +83,7 @@ test('independent page reads overlap in pairs only when approvals allow it and p
 })
 
 test('online agent previews public text before completion without committing tool introductions', async () => {
-  const previews = [], tokens = []
+  const previews = [], tokens = [], steps = []
   let round = 0
   const model = async ({ onContent }) => {
     if (!round++) {
@@ -108,9 +108,20 @@ test('online agent previews public text before completion without committing too
   const agent = local('src/main/agent.ts')
   agent.applyModelSettings({ agentProvider: 'openai-compatible' })
   await agent.chatWithAgent([], '执行下一步', text => tokens.push(text), noop, noop, undefined, null, undefined,
-    { onPreview: text => previews.push(text) })
+    { onPreview: text => previews.push(text), onStep: text => steps.push(text) })
+  assert.deepEqual(steps, ['先检查文件。'])
   assert.deepEqual(tokens, ['已完成。'])
 })
+test('silent steps summarize actual prior web receipts without leaking tool payloads', () => {
+  const { stepNote } = load('src/main/runtime/chatPreview.ts')
+  const page = '搜索关键词: robot\n1. 新闻\nhttps://example.org/news'
+  const note = stepNote('<think>private</think>\n{"args":"private"}', 'fetch_url', [page, page])
+  assert.match(note, /1 条候选链接.*查看原文/)
+  assert.doesNotMatch(note, /private|example/)
+  assert.match(stepNote('', 'web_search', ['联网搜索失败: 错误']), /没找到/)
+  assert.match(stepNote('', 'generate_pdf', ['网页标题: 新闻\n正文: 内容']), /1 个网页.*PDF/)
+})
+
 test('finished SSE with a truncated argument object cannot reach a tool', async () => {
   const fragment = { index: 0, id: 'cut', function: { name: 'write_file', arguments: '{"content":"part' } }
   const frame = { choices: [{ delta: { tool_calls: [fragment] }, finish_reason: 'tool_calls' }] }

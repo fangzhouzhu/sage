@@ -15,7 +15,7 @@ const search = (fetch, signal) => {
 }
 
 test('live search rows finish independently while the model gets ordered tool IDs', async () => {
-  const rows = [], results = []
+  const rows = [], results = [], steps = [], previews = [], tokens = []
   const noop = () => {}
   const definitions = createTsLoader()('src/main/openaiCompatible.ts')
   const load = createTsLoader({
@@ -23,10 +23,15 @@ test('live search rows finish independently while the model gets ordered tool ID
     './tools': { allTools: [{ name: 'web_search' }] }, './rag': {},
     './tools/policy': { summarizeToolPolicies: () => '' },
     './runtime/trace': { recordTrace: noop }, './runtime/logger': { writeAppLog: noop },
-    './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async ({ messages }) => {
-      if (messages.at(-1).role !== 'tool') return { content: '', toolCalls: ['slow', 'fast'].map(id => call(id)) }
+    './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async ({ messages, onContent }) => {
+      if (messages.at(-1).role !== 'tool') {
+        const content = '<think>private</think>我会核对两份公告。'
+        onContent(content)
+        return { content, toolCalls: ['slow', 'fast'].map(id => call(id)) }
+      }
       assert.deepEqual(Array.from(messages.slice(-2), m => [m.tool_call_id, m.content]),
         [['slow', 'slow page'], ['fast', 'fast page']])
+      onContent('完成')
       return { content: '完成', toolCalls: [] }
     } },
     './runtime/ToolExecutor': { executeTool: async (_name, {query}) => {
@@ -37,8 +42,11 @@ test('live search rows finish independently while the model gets ordered tool ID
   const { pairToolRuns } = load('src/renderer/src/messagePresentation.ts')
   const agent = load('src/main/agent.ts')
   agent.applyModelSettings({ agentProvider: 'openai-compatible' })
-  await agent.chatWithAgent([], '执行下一步', noop, assert.fail, assert.fail, undefined, null, undefined, {
+  await agent.chatWithAgent([], '执行下一步', text => tokens.push(text), assert.fail, assert.fail, undefined, null, undefined, {
+    webOnly: true, onStep: text => steps.push(text), onPreview: text => previews.push(text),
     onWebStart(toolName, input) {
+      assert.deepEqual(steps, ['我会核对两份公告。'])
+      assert.deepEqual(tokens, [])
       const callId = String(rows.length)
       rows.push({ toolName, input, callId })
       return result => {
@@ -50,6 +58,9 @@ test('live search rows finish independently while the model gets ordered tool ID
     },
   })
   assert.deepEqual(Array.from(pairToolRuns(rows, results), r => r.result), ['slow page','fast page'])
+  assert.deepEqual(steps, ['我会核对两份公告。'])
+  assert.deepEqual(previews, ['我会核对两份公告。', '完成'])
+  assert.deepEqual(tokens, ['完成'])
 })
 
 test('four independent searches can overlap but never overtake a write or approval', async () => {
@@ -92,7 +103,7 @@ test('a slow primary loses to a valid fallback and irrelevant domains cannot win
   const start = performance.now()
   let cancelled = false
   const result = await search(async (url, {signal}) => {
-    if (new URL(url).hostname === 'www.so.com') {
+    if (new URL(url).hostname === 'cn.bing.com') {
       try { await wait(5000, undefined, { signal }) } finally { cancelled = signal.aborted }
     }
     return new Response('<rss><channel><item><title>Agent noise</title><link>https://other.example.org.bad/item</link></item>' +
@@ -107,7 +118,7 @@ test('a slow primary loses to a valid fallback and irrelevant domains cannot win
 
 test('failed providers retain diagnostics and cancellation prevents fallback', async () => {
   const result = await search(async () => new Response('', { status: 503 }))
-  assert.match(result, /联网搜索失败.*360 搜索 HTTP 503.*Bing HTTP 503/)
+  assert.match(result, /联网搜索失败.*Bing 网页 HTTP 503.*Bing HTTP 503/)
   const controller = new AbortController()
   let starts = 0
   const pending = search(async (_url, {signal}) => {

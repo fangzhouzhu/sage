@@ -275,8 +275,8 @@ for (const [width, height] of [[1000,600],[560,600]]) {
       assert.equal(await js(timeOpacity),'0','移出最新回复隐藏时间');
     }
     await js('window.setActivity("waiting")');await wait();
-    assert.match(await js('document.querySelector("#reply-activity").textContent'),/已用时 [0-9]+/);
-    assert.match(await js('document.querySelector("#reply-activity [role=status]").textContent'),/等待模型响应/);
+    assert.doesNotMatch(await js('document.querySelector("#reply-activity").textContent'),/用时/);
+    assert.match(await js('document.querySelector("#reply-activity [role=status]").textContent'),/正在准备回复/);
     await js('window.setActivity("tool")');await wait();
     assert.match(await js('document.querySelector("#reply-activity [role=status]").textContent'),/计算器.*12\\+34/);
     await js('window.setActivity("done")');await wait();

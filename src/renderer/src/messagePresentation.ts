@@ -71,17 +71,29 @@ export function publicNote(value: unknown) {
   return stripProjectToolMarkup(stripPrivateReasoning(value)).split(/<tool_call>|<arg_(?:key|value)>/i, 1)[0].trim()
 }
 
+export function agentDraft(message: Message, answer: string) {
+  return message.isStreaming && !answer ? publicNote(message.agentPreview) : ''
+}
+
 // A round result and the next command/answer arrive separately. Keep the
 // draft visible across that gap. Once we know its destination, show it once.
-export function replyActivity(message: Message, answer: string) {
+export function replyActivity(message: Pick<Message, 'toolCalls' | 'toolResults' | 'isStreaming'>, answer: string) {
   const calls = pairToolRuns(message.toolCalls ?? [], message.toolResults ?? [])
   const items: ActivityItem[] = []
   let model: ModelProgress | undefined
   let modelResult: string | undefined
-  let draft = message.isStreaming && !answer ? publicNote(message.agentPreview) : ''
+  let draft = ''
   let previousNote = ''
   for (const [index, run] of calls.entries()) {
     if (run.toolName === 'project_model_progress') continue
+    if (run.toolName === 'agent_step') {
+      const text = publicNote(run.input)
+      if (text && text !== previousNote && !answer.startsWith(text)) {
+        items.push({ index, note: text })
+        previousNote = text
+      }
+      continue
+    }
     if (run.toolName === 'project_model_round') {
       model = run.input as ModelProgress | undefined
       modelResult = run.result

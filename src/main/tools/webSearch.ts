@@ -1,10 +1,10 @@
-import { isRateLimited, searchOrder, searchProvider, type Provider } from './searchProviders';
+import { searchOrder, searchProvider, type Provider } from './searchProviders';
 import { parseSearchQuery, rankSearchHits, type SearchHit, type SearchQuery } from './searchQuery';
 import { runWithSignal } from '../runtime/async';
 import { searchSiteIndex } from './siteSearch';
 
-const FALLBACK_DELAY_MS = 750;
-const SEARCH_TIMEOUT_MS = 12_000;
+const FALLBACK_DELAY_MS = 400;
+const SEARCH_TIMEOUT_MS = 9000;
 
 async function search(provider: Provider, query: SearchQuery, limit: number, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -58,18 +58,20 @@ export async function searchWeb(input: string, limit: number, parent?: AbortSign
     first.catch(() => start());
   }).then(() => run(backup));
   try {
-    const hits = await Promise.any([first, fallback]);
+    // A scoped miss lets the public index race the backup engine.
+    const scoped = first.then(hits => format(query, hits), async error => {
+      if (primary === 'GitHub' || !query.sites.length || signal.aborted) throw error;
+      const indexed = await runWithSignal(s => searchSiteIndex(query, limit, s), { signal }).catch(() => []);
+      if (!indexed.length) throw error;
+      return format(query, indexed, true);
+    });
+    const result = await Promise.any([scoped, fallback.then(hits => format(query, hits))]);
     parent?.throwIfAborted();
-    return format(query, hits);
+    return result;
   } catch (error) {
     parent?.throwIfAborted();
     if (deadline.aborted) return '联网搜索失败: 搜索超时，请缩短检索词或更换来源。';
     if (!(error instanceof AggregateError)) throw error;
-    if (isRateLimited(primary) || isRateLimited(backup)) {
-      const hits = await searchSiteIndex(query, limit, signal).catch(() => []);
-      parent?.throwIfAborted();
-      if (hits.length) return format(query, hits, true);
-    }
     const details = [primary, backup].map((provider, i) => provider + ' ' + failure(error.errors[i]));
     return '联网搜索失败: ' + details.join('；') + '。请更换关键词或来源，不要将失败结果当作资料。';
   } finally {

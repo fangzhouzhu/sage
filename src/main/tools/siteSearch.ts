@@ -55,13 +55,31 @@ async function readIndex(host: string, query: SearchQuery, signal: AbortSignal) 
   return [];
 }
 
+// Multilingual documentation often has one sitemap entry per language.
+// Apply the user's path filters first, then keep one edition of each page.
+function rankIndex(hits: SearchHit[], query: SearchQuery, limit: number) {
+  const pages = new Map<string, SearchHit>();
+  const preferred = /[\u4e00-\u9fff]/.test(query.original) ? ['zh-cn', 'zh', 'en'] : ['en', 'zh-cn', 'zh'];
+  const locale = /^\/docs\/((?:de|en|es|fr|it|ja|ko|pt|ru|zh)(?:-[a-z]{2})?)\//i;
+  const preference = (hit: SearchHit) => {
+    const index = preferred.indexOf(hit.title.match(locale)?.[1].toLowerCase() ?? '');
+    return index < 0 ? preferred.length : index;
+  };
+  for (const hit of rankSearchHits(hits, query, hits.length)) {
+    const key = hit.title.replace(locale, '/docs/');
+    const prior = pages.get(key);
+    if (!prior || preference(hit) < preference(prior)) pages.set(key, hit);
+  }
+  return [...pages.values()].slice(0, limit);
+}
+
 export async function searchSiteIndex(query: SearchQuery, limit: number, signal: AbortSignal) {
   if (!query.terms.length || !query.sites.length) return [];
   if (!isToolAllowed('fetch_url') || requiresToolConfirmation('fetch_url')) return [];
   const hosts = new Set(query.sites.filter(site => !site.port && site.hostname.includes('.')).map(site => site.hostname));
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
   const searches = [...hosts].slice(0, 2).map(async host => {
-    const results = rankSearchHits(await readIndex(host, query, deadline), query, limit);
+    const results = rankIndex(await readIndex(host, query, deadline), query, limit);
     if (!results.length) throw new Error('站点索引没有匹配的链接');
     return results;
   });

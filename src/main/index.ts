@@ -1088,6 +1088,9 @@ ipcMain.handle(
         ...(isFirstToken ? { isFirstToken: true, elapsedMs } : {}),
       });
     };
+    const onStep = (input: string) => sendForRun('chat:tool-call', {
+      conversationId: requestConversationId, toolName: 'agent_step', input,
+    });
     const onPreview = (input: string) => sendForRun('chat:tool-call', {
       conversationId: requestConversationId, toolName: 'agent_preview', input,
     });
@@ -1490,7 +1493,7 @@ ipcMain.handle(
       const effectiveHistory = !currentProjectRoot() && useRealtimeTool ? [] : history;
       const activeAttachments = requestAttachments;
       const webTools = isCasualChat(message) ? false : {
-        onToolCall: emitToolCall, onToolResult: emitToolResult, confirmTool: requestToolApproval, onWebStart,
+        onToolCall: emitToolCall, onToolResult: emitToolResult, confirmTool: requestToolApproval, onWebStart, onPreview, onStep,
       };
       const runFallbackChat = async (reason: string) => {
         context.historyCount = fallbackRealtimeTool ? 0 : prepareHistory(history,undefined,message).recent.length;
@@ -1524,7 +1527,7 @@ ipcMain.handle(
             signal,
             matchedSkill?.skill,
             requestToolApproval,
-            { onPreview, onWebStart },
+            { onPreview, onStep, onWebStart },
             activeAttachments,
           );
           return;
@@ -1841,7 +1844,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               requestToolApproval,
-              { onPreview, onWebStart },
+              { onPreview, onStep, onWebStart },
               activeAttachments,
             );
           } else {
@@ -1877,7 +1880,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               undefined,
-              { onPreview, onWebStart },
+              { onPreview, onStep, onWebStart },
               activeAttachments,
             );
           } else {
@@ -1912,7 +1915,7 @@ ${context}
           signal,
           matchedSkill?.skill,
           requestToolApproval,
-          { session: requestConversationId ?? undefined, onPreview, onWebStart },
+          { session: requestConversationId ?? undefined, onPreview, onStep, onWebStart },
           activeAttachments,
         );
       } else {

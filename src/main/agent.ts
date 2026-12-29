@@ -13,7 +13,7 @@ import { writeAppLog } from './runtime/logger';
 import { AgentRuntime, isMutation, newRun, parseArguments, validBatch } from './runtime/agentRuntime';
 import type { CompatibleToolCall } from './openaiCompatible';
 import { currentProjectRoot, contextNotes } from './runtime/projectContext';
-import { createChatPreview } from './runtime/chatPreview';
+import { createChatPreview, progressPrompt, stepNote } from './runtime/chatPreview';
 import { chatWithProjectAgent } from './projectAgent';
 import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, requiresToolConfirmation, withToolPermissions } from './runtime/toolPermissions';
 import { createAssistantTextStream, markTruncatedReply, splitTruncatedReply, stripPrivateReasoning } from '../shared/assistantText';
@@ -1095,7 +1095,7 @@ export async function chatWithAgent(
   signal?: AbortSignal,
   skill?: SkillConfig | null,
   confirmTool?: (request: ToolApprovalRequest) => Promise<boolean>,
-  routeOverride?: Partial<RouteConfig> & { webOnly?: boolean; session?: string; onPreview?: (text: string) => void; onWebStart?: ChatWebTools['onWebStart'] },
+  routeOverride?: Partial<RouteConfig> & ChatProgress & { webOnly?: boolean; session?: string },
   attachments: ImageAttachment[] = [],
 ): Promise<string> {
   const route: RouteConfig = {
@@ -1191,8 +1191,15 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     cancelled ||= outcome.status === 'cancelled';
     return content;
   };
-  const runBatch = async (calls: CompatibleToolCall[], append: (id: string, content: string) => void) => {
+  const onStep = !plan?.strict ? routeOverride?.onStep : undefined;
+  let previousResults: string[] = [];
+  const runBatch = async (calls: CompatibleToolCall[], append: (id: string, content: string) => void, introduction = '') => {
     if (!validBatch(calls)) throw new Error('模型返回了无效或重复的工具调用，未执行这一批。');
+    if (onStep && calls.length) {
+      const note = stepNote(introduction, calls[0].function.name, previousResults);
+      if (note) onStep(note);
+      previousResults = [];
+    }
     // Publish web receipts to their own UI rows immediately. The model and
     // older callbacks still receive the complete batch in request order.
     const start = routeOverride?.onWebStart;
@@ -1207,6 +1214,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
         onToolCall(call.function.name, parseArguments(call.function.arguments) ?? {});
         onToolResult(call.function.name, value);
       }
+      if (onStep && isWebRead(call.function.name)) previousResults.push(value);
       append(call.id, value);
     }, () => cancelled, name => !requiresToolConfirmation(name));
   };
@@ -1245,7 +1253,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const basePrompt = webOnly
     ? [buildSystemPrompt(skill, { request: userMessage, model: route.model }), WEB_SEARCH_PROMPT].join("\n\n")
     : buildSystemPrompt(skill, { request: userMessage, model: route.model, enableTools: true });
-  const toolPrompt = [basePrompt, plan?.instruction].filter(Boolean).join('\n\n')
+  const toolPrompt = [basePrompt, plan?.instruction, onStep && progressPrompt].filter(Boolean).join('\n\n')
   if (route.provider === "openai-compatible") {
     const summaryInstruction = buildRecommendationSummaryInstructionV2(userMessage);
     const messages: CompatibleMessage[] = [
@@ -1288,7 +1296,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     // 最多执行 8 轮工具调用，避免无限循环
     for (const _round of runtime.rounds(() => limits)) {
       signal?.throwIfAborted();
-      const stream = webOnly ? createAssistantTextStream(onToken) : undefined;
+      const stream = webOnly && !routeOverride?.onPreview ? createAssistantTextStream(onToken) : undefined;
       let streamed = false;
       // A tool round may still become an action. Only commit its final answer to history.
       const preview = !stream && !plan?.strict && routeOverride?.onPreview
@@ -1370,7 +1378,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
           reasoning_content: response.reasoningContent,
         });
 
-        await runBatch(response.toolCalls, (id, content) => messages.push({ role: 'tool', tool_call_id: id, content }));
+        await runBatch(response.toolCalls, (id, content) => messages.push({ role: 'tool', tool_call_id: id, content }), response.content);
         if (cancelled) return stop();
         continue;
       }
@@ -1379,6 +1387,11 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       const finalContent = response.content?.trim();
       if (finalContent) {
         if (stream) return stream.finish();
+        if (webOnly) {
+          const output = createAssistantTextStream(onToken);
+          output.append(finalContent);
+          return output.finish();
+        }
         if (requestSources(messages, finalContent)) continue
         onToken(finalContent);
         return finalContent;
@@ -1472,7 +1485,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     if (response.toolCalls.length) {
       const calls = response.toolCalls;
       messages.push({ role: 'assistant', content: response.content, tool_calls: calls });
-      await runBatch(calls, (id, content) => messages.push({ role: 'tool', content, tool_call_id: id }));
+      await runBatch(calls, (id, content) => messages.push({ role: 'tool', content, tool_call_id: id }), response.content);
       if (cancelled) return stop();
     } else {
       if (requestSources(messages, response.content)) continue
@@ -1580,8 +1593,13 @@ export async function draftWithChatModel(systemPrompt: string, request: string, 
   return text;
 }
 
-type ChatWebTools = {
+type ChatProgress = {
+  onStep?: (text: string) => void;
+  onPreview?: (text: string) => void;
   onWebStart?: (name: string, input: unknown) => (result: string) => void;
+};
+
+type ChatWebTools = ChatProgress & {
   onToolCall: (name: string, input: unknown) => void;
   onToolResult: (name: string, result: string) => void;
   confirmTool: (request: ToolApprovalRequest) => Promise<boolean>;
@@ -1607,7 +1625,7 @@ export async function chatStream(
     if (enabledToolNames.includes("web_search")) {
       return withToolPermissions({ ...getToolPermissions(), enabledToolNames }, () =>
         chatWithAgent(history, userMessage, onToken, webTools.onToolCall, webTools.onToolResult,
-          signal, skill, webTools.confirmTool, { provider, model: modelName, webOnly: true, onWebStart: webTools.onWebStart }));
+          signal, skill, webTools.confirmTool, { provider, model: modelName, webOnly: true, onWebStart: webTools.onWebStart, onStep: webTools.onStep, onPreview: webTools.onPreview }));
     }
   }
 

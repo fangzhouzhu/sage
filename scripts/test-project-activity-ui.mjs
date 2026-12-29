@@ -194,10 +194,27 @@ function Fixture() {
   const [, setRevision] = useState(0)
   window.setMode = setMode
   window.tick = () => setRevision(value => value + 1)
+  if (mode.startsWith('research-')) {
+    const request = { id:'q', role:'user', content:'帮我调研最近 7 天 AI Agent 领域的重要动态，重点关注模型发布和开源项目，附上原文链接，整理成 PDF 报告。' }
+    const sources = ['模型发布', '开源项目', '官方更新', '行业动态']
+    const calls = [
+      {toolName:'agent_step',input:'<think>私有内容</think>我会先确认近 7 天的日期范围，再查阅官方公告和项目发布记录。筛选后，我会把重要变化和原文链接整理成 PDF。'},
+      ...sources.map(query=>({toolName:'web_search',input:{query:query + '长检索词'.repeat(35)}})),
+      {toolName:'agent_step',input:'有两条报道引用了上周的公告。我会按原文发布日期筛选，避免把旧消息算进来。'},
+      {toolName:'fetch_url',input:{url:'https://example.org/update'}},
+    ]
+    const results = sources.map((q,i)=>result('web_search',i ? '1. 官网公告\\nhttps://example.org/' + i : '联网搜索失败: 当前没有可用的来源。'))
+    const done = mode === 'research-done'
+    if(mode !== 'research-loading') results.push(result('fetch_url','网页标题: 官方更新'))
+    return <main style={{width:'min(100%, var(--fixture-width, 720px))',margin:'0 auto'}}>
+      <MessageBubble message={request} />
+      <MessageBubble isLast message={{id:'progress',role:'assistant',createdAt:Date.now()-65000,
+        durationMs:done ? 65000 : undefined, isStreaming:!done,content:done ? '已核对原文。' : '',toolCalls:calls,toolResults:results}} />
+    </main>
+  }
   if (mode.startsWith('feedback-')) {
-    const request = {role:'user',content:'提问速度特别慢，帮我优化一下'}
     const reply = {id:'feedback',role:'assistant',content:'',isStreaming:true}
-    return <main style={{width:310}}><MessageBubble isLast request={request} message={mode === 'feedback-start'
+    return <main style={{width:310}}><MessageBubble isLast message={mode === 'feedback-start'
       ? reply : recordToolCall(reply,'agent_preview','我会先核对请求日志。')} /></main>
   }
   if (mode === 'blocked-ui') return <MessageBubble isLast message={{id:'blocked', role:'assistant',
@@ -258,7 +275,7 @@ function Fixture() {
       layoutPreview: live ? undefined : chat.layoutPreview }
     return <main style={{width:'min(100%, var(--fixture-width, 720px))', margin:'20px auto'}}>
       <MessageBubble message={{id:'question',role:'user',content:'用 SVG 做一个海边骑行的动画，生成 HTML 文件。'}} />
-      <MessageBubble isLast message={sample} onPreviewFile={file=>window.previewed=file.filePath} />
+      <MessageBubble projectMode isLast message={sample} onPreviewFile={file=>window.previewed=file.filePath} />
     </main>
   }
   const runningCommand = mode === 'command-live'
@@ -458,9 +475,9 @@ app.whenReady().then(async () => {
     assert.equal(await js(panel), null)
     await mode('chat-approval')
     assert.ok(await visible('等待你审批'))
-    assert.ok(await visible('已用时 1分钟'))
+    assert.equal(await visible('已用时'),false)
     await mode('chat-search')
-    await click('正在整理工具结果')
+    await click('正在思考')
     await paint()
     await click('搜索失败')
     await paint()
@@ -489,12 +506,46 @@ app.whenReady().then(async () => {
       win.setContentSize(1000,600)
       await js('document.documentElement.dataset.theme=' + JSON.stringify(theme))
       await mode('feedback-start')
-      assert.equal(await visible('我会先排查耗时环节'), true)
+      assert.equal(await visible('正在准备回复'), true)
       assert.equal(await js('document.querySelector("[role=status]").scrollWidth <= document.querySelector("[role=status]").clientWidth'), true)
       await mode('feedback-preview')
-      assert.equal(await visible('我会先排查耗时环节'), false)
+      assert.equal(await visible('正在准备回复'), false)
       assert.equal(await visible('我会先核对请求日志。'), true)
     }
+    for (const theme of ['light','dark']) {
+      await js('document.documentElement.dataset.theme=' + JSON.stringify(theme))
+      for (const width of [720,310]) {
+        await js('document.documentElement.style.setProperty("--fixture-width","'+width+'px")')
+        await mode('empty')
+        await mode('research-loading')
+        assert.ok(await visible('正在读取网页 0/1'))
+        await mode('research-thinking')
+        assert.match(await js('document.body.innerText'),/我会先确认.*已搜索网页 4 次.*有两条报道.*已读取网页 1 次.*正在思考/s)
+        assert.doesNotMatch(await js('document.body.innerText'), /用时|私有内容|长检索词/)
+        await js('scrollTo(0,0)')
+        await win.webContents.capturePage()
+        win.webContents.invalidate()
+        await new Promise(resolve=>setTimeout(resolve,300))
+        require('node:fs').writeFileSync(path.join(__dirname,'research-'+theme+'-'+width+'.png'), (await win.webContents.capturePage()).toPNG())
+        const summary='document.querySelector("[aria-label=回答过程] details > summary")'
+        await js(summary+'.focus()')
+        await press('Enter',13)
+        await press('Tab',9)
+        assert.match(await js('document.activeElement.textContent'),/搜索失败/)
+        await press('Enter',13)
+        for (let i=0; i<20 && !await visible('提供原文链接'); i++) await paint()
+        assert.ok(await visible('提供原文链接'), await js('document.body.innerText.slice(0,800)'))
+        assert.equal(await js('document.querySelector("main").scrollWidth > document.querySelector("main").clientWidth'),false)
+        await press('Escape',27)
+        await press('Escape',27)
+        await paint()
+        assert.ok(await js('document.activeElement === '+summary))
+        await mode('research-done')
+        assert.doesNotMatch(await js('document.body.innerText'), /用时|正在思考|私有内容/)
+        assert.match(await js('document.body.innerText'), /我会先确认.*有两条报道.*已核对原文/s)
+      }
+    }
+    await js('document.documentElement.style.setProperty("--fixture-width","720px")')
     await mode('chat-live')
     await js('document.querySelector("details[aria-label=回答过程]:not([open]) > summary")?.click()')
     await paint()
@@ -502,7 +553,7 @@ app.whenReady().then(async () => {
     assert.equal(await visible('私有内容'), false)
     assert.equal(await visible('受限验证'), false)
     assert.equal(await visible('路径不存在'), false)
-    assert.equal(await visible('正在回复'), true)
+    assert.equal(await visible('正在回复'), false)
     assert.equal(await visible('画面已生成。'), true)
     assert.match(await js('document.body.innerText'), /独立的 HTML.*已创建 demo.html.*检查脚本和页面布局.*检查生成结果.*1 项失败.*已预览.*画面已生成/s)
     assert.equal(await js('document.body.innerText.split("检查脚本和页面布局").length'), 2)
@@ -510,8 +561,6 @@ app.whenReady().then(async () => {
     await js('document.querySelector("button[aria-label^=预览]")?.click()')
     assert.equal(await js('window.previewed'), 'output/demo.html')
     await js('document.getElementById("before").focus()')
-    await press('Tab', 9)
-    assert.match(await js('document.activeElement.textContent'), /正在回复/)
     await press('Tab', 9)
     assert.match(await js('document.activeElement.textContent'), /已创建/)
     await press('Tab', 9)
@@ -545,21 +594,17 @@ app.whenReady().then(async () => {
     await capture('dark')
     console.log('Activity capture', __dirname)
     await mode('chat-done')
-    assert.equal(await js(panel + '.open'), false)
-    assert.equal(await js('document.activeElement === ' + panel + '.firstElementChild'), true)
-    assert.equal(await visible('已创建 demo.html'), false)
-    await press('Enter', 13)
+    assert.equal(await visible('用时'), false)
+    assert.match(await js('document.activeElement.textContent'), /node --check/)
     assert.equal(await js('document.body.innerText.split("画面已生成。").length'), 2)
     assert.equal(await js('document.body.innerText.split("我将按照要求绘制动画。").length'), 2)
     assert.equal(await visible('正在思考'), false)
     assert.equal(await visible('画面已生成'), true)
     assert.equal(await visible('已创建 demo.html'), true)
     assert.equal(await js('document.querySelectorAll("[aria-label=文件改动]").length'), 1)
-    assert.equal(await js(panel + '.open'), true)
     await press('Escape', 27)
-    assert.equal(await js(panel + '.open'), false)
-    assert.equal(await js('document.activeElement === ' + panel + '.firstElementChild'), true)
-    await press('Tab', 9)
+    assert.match(await js('document.activeElement.textContent'), /检查生成结果/)
+    await js('document.querySelector("[aria-label=文件改动] button").focus()')
     assert.equal(await js('document.activeElement.getAttribute("aria-label")'), '预览 demo.html')
     await js('window.previewed=null')
     await press('Enter', 13)
@@ -734,8 +779,7 @@ app.whenReady().then(async () => {
     }
     await mode('chat-history')
     assert.equal(await js('document.querySelector("main img:not([aria-hidden])")'), null)
-    assert.equal(await visible('已创建 demo.html'), false)
-    await click('用时 2分钟 29秒')
+    assert.equal(await visible('用时'), false)
     assert.equal(await visible('已创建 demo.html'), true)
     await mode('chat-files')
     assert.equal(await visible('old.html'), false)

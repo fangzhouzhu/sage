@@ -3,6 +3,39 @@
   min-width: 0;
 }
 
+.progress {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 4px;
+  color: var(--ui-inactive-ink);
+  font-size: var(--chat-font-size);
+  line-height: var(--chat-line-height);
+  overflow-wrap: anywhere;
+}
+.progress > .note { color: var(--ui-color-body); }
+.progress > .note + .note { margin-top: -6px; }
+.progress > details { min-width: 0; }
+.progress > details > summary {
+  font-size: max(13px, .94em);
+  min-height: 27px;
+  max-width: 100%;
+}
+.progress > details > summary svg { flex: none; }
+.progress > details > summary:focus-visible {
+  outline: 1px solid var(--ui-field-border-focus);
+  outline-offset: 2px;
+}
+.thinking { width: fit-content; color: var(--ui-inactive-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .thinking { animation: thinking 2s ease-in-out infinite alternate; }
+  @keyframes thinking {
+    to { color: var(--ui-color-body); }
+  }
+}
+
 .heading {
   display: flex;
   align-items: center;

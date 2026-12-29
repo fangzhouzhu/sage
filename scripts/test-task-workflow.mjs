@@ -159,15 +159,15 @@ test('web extraction strips scripts before tags and search results remain topic-
 });
 
 test('Chinese web search extracts direct sources before considering fallback providers', async () => {
-  const html = `<h3 class="res-title"><a href="https://www.so.com/link?m=opaque" data-mdurl="https://example.org/device?a=1&amp;b=2">新款<em>手机</em>发布</a></h3>
-    <h3 class="res-title"><a href="https://ai.so.com/search/summary">手机搜索摘要</a></h3>`;
+  const html = `<li class="b_algo"><h2><a href="https://example.org/device?a=1&amp;b=2">新款<em>手机</em>发布</a></h2></li>
+    <li class="b_algo"><h2><a href="https://cn.bing.com/ck/a?id=opaque">手机搜索摘要</a></h2></li>`;
   const { webSearchTool } = createTsLoader({ '../runtime/toolContext': { fetchWithToolSignal: async url => {
-    assert.equal(new URL(url).hostname, 'www.so.com');
+    assert.equal(new URL(url).hostname, 'cn.bing.com');
     return new Response(html);
   } } })('src/main/tools/webTools.ts');
-  const result = await webSearchTool.invoke({ query: '手机发布' });
+  const result = await webSearchTool.invoke({ query: '手机发布 site:example.org' });
   assert.match(result, /新款手机发布\nhttps:\/\/example\.org\/device\?a=1&b=2/);
-  assert.doesNotMatch(result, /so\.com/);
+  assert.doesNotMatch(result, /bing\.com/);
 });
 
 

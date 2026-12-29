@@ -314,7 +314,7 @@ async function verify(url, output) {
     await wait()
     const hasTaskControls = '!!document.querySelector("[aria-label=任务操作]")'
     assert.ok(await js(hasTaskControls))
-    assert.ok(await js('document.body.innerText.includes("制定执行计划") && document.body.innerText.includes("已用时") && !document.body.innerText.includes("后台任务已创建")'))
+    assert.ok(await js('document.body.innerText.includes("制定执行计划") && !document.body.innerText.includes("已用时") && !document.body.innerText.includes("后台任务已创建")'))
     const summary = 'Array.from(document.querySelectorAll("details[aria-label=回答过程] > summary")).at(-1)'
     await js(summary + '.scrollIntoView({block:"center"})')
     await wait()

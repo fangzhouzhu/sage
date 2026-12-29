@@ -182,9 +182,12 @@ export function previousVersions(prompt: string, reply?: Message) {
     context: info?.context, skill: info?.skill, toolCount: info?.diagnostics?.toolCount }];
 }
 
+function isAction({ toolName }: { toolName: string }) {
+  return !['agent_step', 'model_retry', 'model_without_tools', 'project_model_round', 'project_model_progress'].includes(toolName);
+}
+
 export function hasRecordedActions(message: Message) {
-  return Boolean(message.fileChanges?.length || message.toolCalls?.some(({ toolName }) =>
-    !['model_retry', 'model_without_tools', 'project_model_round', 'project_model_progress'].includes(toolName)));
+  return Boolean(message.fileChanges?.length || message.toolCalls?.some(isAction));
 }
 
 export function failedReplyUpdate({ error, retryWithoutTools }: ChatErrorEvent): Pick<Message, 'isError' | 'replyError'> {
@@ -206,8 +209,7 @@ export function modelHistory(messages: Message[], ragContextId?: string) {
 
 export function shouldRetryWithoutTools(message: Message): boolean {
   if (message.replyError) return message.replyError.retryWithoutTools;
-  return Boolean(message.isError && message.toolCalls?.some(({ toolName }) =>
-    !['model_retry', 'model_without_tools', 'project_model_round', 'project_model_progress'].includes(toolName)));
+  return Boolean(message.isError && message.toolCalls?.some(isAction));
 }
 
 export function interruptedReplyContext(message: Message, answerOnly = false): string | undefined {

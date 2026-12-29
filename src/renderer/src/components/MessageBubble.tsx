@@ -26,13 +26,12 @@ import { pathKey } from '../../../shared/preview'
 import { splitTruncatedReply, stripPrivateReasoning, truncatedReplyNotice } from '../../../shared/assistantText'
 import { lacksToolSupport, lacksModelCredit } from '../../../shared/modelErrors'
 import EvidencePanel, { CitationContext, CitationPopover, EvidenceListItem, sourceKey, type CitationAnchor } from './EvidencePanel'
-import { elapsedLabel, replyDuration, replyActivity, stripToolMarkup } from '../messagePresentation'
+import { elapsedLabel, replyDuration, replyActivity, agentDraft, stripToolMarkup } from '../messagePresentation'
 
 interface Props {
   message: Message
   isLoading: boolean
   isLast: boolean
-  request?: Message
   projectMode?: boolean
   awaitingApproval?: boolean
   readOnly?: boolean
@@ -569,7 +568,6 @@ const MessageBubble: React.FC<Props> = ({
   message,
   isLoading,
   isLast,
-  request,
   projectMode = false,
   awaitingApproval,
   readOnly = false,
@@ -601,6 +599,14 @@ const MessageBubble: React.FC<Props> = ({
       setCitationAnchor(prev => prev?.key === key ? null : { key, rect })
     },
   }), [citationSources, citationAnchor])
+
+  const reply = splitTruncatedReply(taskActive && message.task ? getTaskMessageContent(message.task) : message.content)
+  const visibleReply = isUser ? message.content : stripPrivateReasoning(reply.text)
+  const answer = isUser ? visibleReply : stripToolMarkup(visibleReply)
+  // Provisional text streams independently of the tool timeline.
+  const { isStreaming, toolCalls, toolResults } = message
+  const activity = React.useMemo(() => isUser ? null : replyActivity({ isStreaming, toolCalls, toolResults }, answer),
+    [isUser, isStreaming, toolCalls, toolResults, answer])
 
   const handleSave = async () => {
     const next = draft.trim()
@@ -674,11 +680,7 @@ const MessageBubble: React.FC<Props> = ({
     )
   }
 
-  const reply = splitTruncatedReply(taskActive && message.task ? getTaskMessageContent(message.task) : message.content)
-  const visibleReply = isUser ? message.content : stripPrivateReasoning(reply.text)
-  const answer = isUser ? visibleReply : stripToolMarkup(visibleReply)
-  const activity = !isUser ? replyActivity(message, answer) : null
-  const body = answer || activity?.draft || ''
+  const body = answer || activity?.draft || (isUser ? '' : agentDraft(message, answer))
   const displayContent = isUser || message.isStreaming ? body : presentFiles(body, [...outputs,...resultFiles])
   const diagnostic = message.replyError ? stripPrivateReasoning(message.replyError.message) : visibleReply
   const retryWithoutTools = shouldRetryWithoutTools(message) || hasRecordedActions(message)
@@ -717,7 +719,6 @@ const MessageBubble: React.FC<Props> = ({
           activity={activity}
           duration={duration}
           hasText={hasTextContent}
-          request={request}
           projectMode={projectMode}
           awaitingApproval={awaitingApproval}
           onPreviewFile={onPreviewFile}
