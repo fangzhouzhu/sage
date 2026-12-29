@@ -94,7 +94,6 @@ interface Props {
 
   welcome?: boolean
   projectMode?: boolean
-  onBackgroundTask?: () => void
   onSchedule?: (text: string, plan: import('../../../shared/automation').Plan, side: boolean) => Promise<boolean>
   onSend: (
     message: string,
@@ -247,7 +246,7 @@ const InputBar: React.FC<Props> = ({
   sideChat = false,
   welcome = false,
   projectMode = false,
-  onSend, onSchedule, onBackgroundTask,
+  onSend, onSchedule,
   onAbort,
   isLoading,
   isRagProcessing,
@@ -614,14 +613,7 @@ const InputBar: React.FC<Props> = ({
       </h1>}
       <div className={styles.inner}>
         {isAddMenuOpen && (
-          <div ref={addMenuRef} id={addMenuId} className={styles.addMenu} role="menu" aria-label="添加"
-            onKeyDown={event => {
-              if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
-              event.preventDefault()
-              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
-              const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-              buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus()
-            }}>
+          <div ref={addMenuRef} id={addMenuId} className={styles.addMenu} role="menu" aria-label="添加">
             <div className={styles.addMenuHeading}>添加</div>
             <button
               type="button"
@@ -637,16 +629,6 @@ const InputBar: React.FC<Props> = ({
               <AppIcon name="attach" size={17} />
               <span>文件和文件夹</span>
             </button>
-            {onBackgroundTask && !quotes.length && !selectedSkills.length && !imageAttachments.length && !ragFiles.length &&
-              <button type="button" role="menuitem" className={styles.addMenuItem} disabled={isBusy}
-                onClick={() => {
-                  setIsAddMenuOpen(false)
-                  addButtonRef.current?.focus()
-                  onBackgroundTask()
-                }}>
-                <AppIcon name="tasks" size={17} />
-                <span>新建后台任务</span>
-              </button>}
           </div>
         )}
         {(isRagProcessing || ragFiles.length > 0) && (
@@ -842,8 +824,8 @@ const InputBar: React.FC<Props> = ({
                   }
                 }}
                 disabled={isBusy}
-                title={sideChat ? '添加图片' : onBackgroundTask ? '添加文件或新建后台任务' : '添加文件和文件夹'}
-                aria-label={sideChat ? '添加图片' : onBackgroundTask ? '添加文件或新建后台任务' : '添加文件和文件夹'}
+                title={sideChat ? '添加图片' : '添加文件和文件夹'}
+                aria-label={sideChat ? '添加图片' : '添加文件和文件夹'}
                 aria-haspopup={sideChat ? undefined : 'menu'}
                 aria-expanded={sideChat ? undefined : isAddMenuOpen}
                 aria-controls={isAddMenuOpen ? addMenuId : undefined}

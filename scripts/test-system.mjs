@@ -1071,25 +1071,16 @@ test('only locally authored preferences qualify, recalled after consent until ex
   assert.equal(memory.saveMemory(undefined,original).personal.enabled,false)
 })
 
-test('task creation binds validated chat origins and keeps standalone approvals separate', () => {
-  const handlers = {}, calls = []
-  const modelSelection = { provider: 'ollama', model: 'local' }
+test('ordinary chat cannot create or restart a standalone task via IPC', () => {
+  const handlers = {}
   const { load } = environment({
     electron: { ipcMain: { handle: (name, fn) => { handlers[name] = fn } } },
-    '../storage': { getConversationMeta: id => id === 'origin' ? { id, modelSelection } : undefined },
-    '../taskRunner': { createAndRunTask: (...args) => calls.push(args) }, '../agent': {}, '../openaiCompatible': {},
+    '../taskRunner': { getTask: () => ({ id: 'legacy' }) }, '../agent': {}, '../openaiCompatible': {},
   })
   load('src/main/ipc/registerAppIpc.ts').registerAppIpcHandlers()
-  const create = handlers['task:create']
-  assert.throws(() => create({}, '请整理', null, 'chat', 'deleted'), /找不到/)
-  create({}, '整理', null, 'chat', 'origin')
-  create({}, '报告', null, undefined, 'origin')
-  create({}, '选定模型', null, 'chat', 'origin', { provider: 'ollama', model: 'other' })
-  assert.deepEqual(calls, [
-    ['整理', null, undefined, 'regular', modelSelection, 'origin'],
-    ['报告', null, undefined, 'task', undefined],
-    ['选定模型', null, undefined, 'regular', { provider: 'ollama', model: 'other' }, 'origin'],
-  ])
+  assert.equal(handlers['task:create'], undefined)
+  for (const action of ['pause', 'resume', 'edit', 'rerun', 'submit-input'])
+    assert.equal(handlers['task:' + action]({}, 'legacy'), false)
 })
 
 test('opening a legacy task resolves its original chat lazily and reuses the result', () => {
@@ -1128,4 +1119,70 @@ test('legacy import scans once and links standalone records only after chat pers
   assert.equal(runner.listTasks(true).find(task => task.id === 'solo').conversationId, 'task-solo')
   assert.equal(scans, 1)
   await runner.flushTaskWrites()
+})
+
+test('chat research keeps the conversation and restricts evidence repair to read-only web tools', async () => {
+  const executed = [], tokens = [], calls = []
+  const definitions = ['web_search','fetch_url','write_file'].map(name => ({type:'function',function:{name,parameters:{type:'object',properties:{}}}}))
+  const tool = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } })
+  const { load } = environment({
+    './rag': {}, './tools': { allTools: [] },
+    '../tools/policy': { toolPolicies: Object.fromEntries(definitions.map(({function:{name}}) =>
+      [name, { name, displayName:name, risk:name==='write_file' ? ['write'] : ['network'] }])) },
+    './runtime/ToolExecutor': { executeTool: async (name, args) => {
+      executed.push(name)
+      return { result: '链接：' + args.url + '\n正文：' + '原始资料'.repeat(20), status: 'completed' }
+    } },
+    './openaiCompatible': {
+      OPENAI_COMPATIBLE_TOOLS: definitions, buildCompatibleUserContent: text => text,
+      invokeOpenAICompatibleChat: async options => {
+        calls.push(options)
+        if (calls.length === 1) {
+          assert.ok(options.messages.some(m => m.content === '上轮提到的两家厂商'))
+          assert.match(options.messages[0].content, /抓取原文/)
+          return { content: '尚无依据', toolCalls: [] }
+        }
+        assert.deepEqual(options.tools.map(t => t.function.name), ['web_search','fetch_url'])
+        if (calls.length === 2) return { content: '', toolCalls: [tool('bad','write_file',{})] }
+        if (calls.length === 3) return { content: '', toolCalls: [tool('a','fetch_url',{url:'https://one.example/'}),tool('b','fetch_url',{url:'https://two.example/'})] }
+        return { content: '对比结果 https://one.example/ https://two.example/', toolCalls: [] }
+      },
+    },
+  })
+  const agent = load('src/main/agent.ts')
+  agent.applyModelSettings({ agentProvider: 'openai-compatible' })
+  const reply = await agent.chatWithAgent([{role:'user',content:'上轮提到的两家厂商'}],
+    '请调研它们并对比价格', t => tokens.push(t), () => {}, () => {})
+  assert.deepEqual(executed, ['fetch_url','fetch_url'])
+  assert.deepEqual(tokens, [reply])
+  assert.match(reply, /^对比结果/)
+})
+
+test('ordinary streaming stays incremental and a JSON repair cannot issue a tool call', async () => {
+  const tokens = []
+  let repairs = 0
+  const { load } = environment({
+    './rag': {}, './tools': { allTools: [] },
+    './openaiCompatible': {
+      OPENAI_COMPATIBLE_TOOLS: [], buildCompatibleUserContent: text => text,
+      streamOpenAICompatibleChat: async ({onToken}) => { onToken('a'); onToken('b'); return 'ab' },
+      invokeOpenAICompatibleChat: async options => {
+        assert.equal(options.tools, undefined)
+        repairs++
+        return { content:'[1]', toolCalls:[] }
+      },
+    },
+  })
+  const agent = load('src/main/agent.ts')
+  agent.applyModelSettings({chatProvider:'openai-compatible'})
+  const send = prompt => agent.chatStream([], prompt, token => tokens.push(token))
+  await send('请后台整理资料')
+  assert.deepEqual(tokens.splice(0), ['a','b'])
+  await agent.chatStream([], '资料内容：只返回 JSON 数组。问题：请概括这段文字', token => tokens.push(token),
+    undefined, undefined, undefined, undefined, [], undefined, false, '请概括这段文字')
+  assert.deepEqual(tokens.splice(0), ['a','b'])
+  assert.equal(repairs, 0)
+  await send('只返回 JSON 数组')
+  assert.deepEqual(tokens, ['[1]'])
+  assert.equal(repairs, 1)
 })

@@ -105,7 +105,7 @@ function TaskActivity({ tasks, onOpen }: { tasks: Props['activeTasks']; onOpen: 
       items={tasks.map(task => ({
         id: task.id, label: (task.scheduleId && names.get(task.scheduleId)) || task.title.replace(/^>\s*/, '') || '未命名任务',
         icon: task.scheduleId ? 'clock' : 'document',
-        iconLabel: task.scheduleId ? '定时任务' : '后台任务',
+        iconLabel: task.scheduleId ? '定时任务' : '历史任务',
         status: task.status === 'pending' ? '排队中' : task.status === 'waiting_for_approval' ? '待审批' : '进行中',
         onSelect: () => onOpen(task.id),
       }))}/>}
@@ -311,7 +311,7 @@ const Sidebar: React.FC<Props> = ({
   const renderConversation = (conv: Conversation, inProject: boolean) => {
     const selected = currentView === 'chat' && conv.id === activeId
     const scheduled = conv.id.startsWith('schedule-') || scheduledChats.has(conv.id)
-    const taskLabel = scheduled ? '定时任务' : conv.id.startsWith('task-') ? '后台任务' : null
+    const taskLabel = scheduled ? '定时任务' : conv.id.startsWith('task-') ? '历史任务' : null
     const openMenu = (button: HTMLButtonElement, x = 0, y = 0) => {
       const rect = button.getBoundingClientRect()
       const anchor = x || y ? { top: y, left: x } : { top: rect.top, left: rect.right }

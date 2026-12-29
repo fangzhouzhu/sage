@@ -178,7 +178,7 @@ export default function ApprovalSettings({ compactScope, disabled }: { compactSc
         <span className={styles.icon}><AppIcon name={scope === 'regular' ? 'chat' : 'tasks'} size={18} /></span>
         <div className={styles.copy}>
           <h3>{scope === 'regular' ? '常规' : '任务'}</h3>
-          <p>{scope === 'regular' ? '普通对话及其转入后台的任务。项目对话使用下方的文件夹设置。' : '定时任务及以前单独创建的任务。'}</p>
+          <p>{scope === 'regular' ? '普通对话中调用的工具。项目对话使用下方的文件夹设置。' : '定时任务及以前单独创建的任务。'}</p>
         </div>
         {select(scope)}
       </div>)}

@@ -11,11 +11,11 @@ const output = fs.mkdtempSync(path.join(os.tmpdir(), 'sage-task-workspace-ui-'))
 const fixture = path.join(root, 'scripts', `.task-workspace-${process.pid}.tsx`);
 const html = path.join(root, `.task-workspace-${process.pid}.html`);
 const electronFile = path.join(output, 'capture.cjs');
-const task = { id: 'fixture', title: '整理公开政策资料，生成一份有来源的参考报告', prompt: '整理公开政策资料，区分适用范围，注明原文来源与未核实事项。', status: 'blocked', createdAt: Date.now(), updatedAt: Date.now(), steps: [{ id: 'plan', type: 'plan', label: '执行计划', timestamp: Date.now(), content: '1. 明确适用范围\n2. 获取原文资料\n3. 核对依据与差异\n4. 整理报告并验收' }], result: '## 已完成的资料整理\n\n已取得原始资料，仍需核对适用日期。\n\n| 项目 | 状态 |\n| --- | --- |\n| 来源采集 | 已完成 |\n| 日期核对 | 待确认 |', outputFiles: [], evidence: [{ url: 'https://example.org/source', title: '政策原文与适用说明', host: 'example.org', excerpt: '这是一份用于界面测试的来源记录，用于检查长文本、来源链接与抓取时间是否正常展示。', fetchedAt: Date.now(), authority: 'unclassified', publicationDate: null }], evidenceIssues: ['需要补充适用日期的原文依据'], workflow: { version: 2, phase: 'checking', calls: 8, searches: 3, round: 4, recoverable: true, updatedAt: Date.now(), failure: { phase: 'checking', code: 'EVIDENCE_INSUFFICIENT', message: '尚缺部分适用条件的证据，已有资料和草稿已保存。', recoverable: true } } };
+const task = { id: 'fixture', scheduleId:'daily', title: '整理公开政策资料，生成一份有来源的参考报告', prompt: '整理公开政策资料，区分适用范围，注明原文来源与未核实事项。', status: 'blocked', createdAt: Date.now(), updatedAt: Date.now(), steps: [{ id: 'plan', type: 'plan', label: '执行计划', timestamp: Date.now(), content: '1. 明确适用范围\n2. 获取原文资料\n3. 核对依据与差异\n4. 整理报告并验收' }], result: '## 已完成的资料整理\n\n已取得原始资料，仍需核对适用日期。\n\n| 项目 | 状态 |\n| --- | --- |\n| 来源采集 | 已完成 |\n| 日期核对 | 待确认 |', outputFiles: [], evidence: [{ url: 'https://example.org/source', title: '政策原文与适用说明', host: 'example.org', excerpt: '这是一份用于界面测试的来源记录，用于检查长文本、来源链接与抓取时间是否正常展示。', fetchedAt: Date.now(), authority: 'unclassified', publicationDate: null }], evidenceIssues: ['需要补充适用日期的原文依据'], workflow: { version: 2, phase: 'checking', calls: 8, searches: 3, round: 4, recoverable: true, updatedAt: Date.now(), failure: { phase: 'checking', code: 'EVIDENCE_INSUFFICIENT', message: '尚缺部分适用条件的证据，已有资料和草稿已保存。', recoverable: true } } };
 fs.writeFileSync(html, `<html lang="zh-CN"><meta charset="UTF-8"><div id="root"></div><script type="module" src="/scripts/${path.basename(fixture)}"></script></html>`);
 fs.writeFileSync(fixture, `
   import './check-primary-buttons.mjs';
-  import {TaskControls,TaskChat,TaskEditor} from '../src/renderer/src/components/TaskControls'; import React from 'react'; import {createRoot} from 'react-dom/client'; import {useApprovals} from '../src/renderer/src/components/ApprovalInbox'; import TaskPanel from './..//src/renderer/src/components/TaskPanel'; import Dialog from './..//src/renderer/src/components/AppDialogProvider'; import './..//src/renderer/src/styles/global.css';
+  import {TaskControls,TaskChat} from '../src/renderer/src/components/TaskControls'; import React from 'react'; import {createRoot} from 'react-dom/client'; import {useApprovals} from '../src/renderer/src/components/ApprovalInbox'; import TaskPanel from './..//src/renderer/src/components/TaskPanel'; import Dialog from './..//src/renderer/src/components/AppDialogProvider'; import './..//src/renderer/src/styles/global.css';
 const task=${JSON.stringify(task)};
 const completed={...task,id:'done',status:'completed',title:'整理最近三个月各家手机厂商发布的新手机、主要参数和图片，并生成演示文稿',outputFiles:['report.pdf'],evidenceIssues:[],evidence:[]};
 let updateTask;
@@ -68,17 +68,13 @@ window.waitForApproval=()=>updateTask({...completed,status:'waiting_for_approval
 function Fixture(){
   const approvals=useApprovals(null)
   const [selected,setSelected]=React.useState(task)
-  const [create,setCreate]=React.useState(false)
   const [plans,setPlans]=React.useState(false)
   const source={modelConfig:{agent:{provider:'ollama',model:'local-test'},onlineProfiles:[{id:'cloud',name:'测试服务',provider:'OpenAI',models:['test-model'],baseUrl:''}]},localModels:['local-test']}
   updateTask=setSelected
   if(plans)return <TaskPanel source={source} />
   return <TaskChat.Provider value={{source,approvals,remove:async()=>true}}>
     <main style={{width:'100%'}}>
-      <button onClick={()=>setPlans(true)}>定时任务</button>
-      <button id="create" onClick={()=>setCreate(true)}>新建后台任务</button>
-      {create && <TaskEditor initial={{goal:'生成一份报告'}} start={async goal=>{window.created=goal}}
-        source={source} close={()=>setCreate(false)} />}
+      <button id="plans" onClick={()=>setPlans(true)}>定时任务</button>
       <TaskControls task={selected} />
     </main>
   </TaskChat.Provider>
@@ -88,7 +84,7 @@ const server = await createServer({ configFile: false, root, plugins: [react()],
 try {
   await server.listen();
   const url = `http://127.0.0.1:${server.httpServer.address().port}/${path.basename(html)}`;
-  fs.writeFileSync(electronFile, `const {app,BrowserWindow}=require('electron'); const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');app.disableHardwareAcceleration();app.setPath('userData',path.join(${JSON.stringify(output)},'profile'));app.whenReady().then(async()=>{const win=new BrowserWindow({show:false,width:1120,height:840,webPreferences:{sandbox:true,backgroundThrottling:false}});const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3)errors.push(message)});try{await win.loadURL(${JSON.stringify(url)});for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript('Boolean(document.querySelector("#create"))'))break;await new Promise(r=>setTimeout(r,50));}const click=async text=>{await win.webContents.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(text)+')?.click()');await new Promise(r=>setTimeout(r,80));};assert.ok(await win.webContents.executeJavaScript('!!document.querySelector("button[aria-label=从断点继续] svg")'));assert.equal(await win.webContents.executeJavaScript('Boolean(document.querySelector("textarea"))'),false);fs.writeFileSync(path.join(${JSON.stringify(output)},'overview.png'),(await win.webContents.capturePage()).toPNG());await click('执行记录');await win.webContents.capturePage();await new Promise(r=>setTimeout(r,100));assert.ok(await win.webContents.executeJavaScript('Boolean(document.querySelector("details svg"))'));fs.writeFileSync(path.join(${JSON.stringify(output)},'activity.png'),(await win.webContents.capturePage()).toPNG());await click('任务详情');
+  fs.writeFileSync(electronFile, `const {app,BrowserWindow}=require('electron'); const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');app.disableHardwareAcceleration();app.setPath('userData',path.join(${JSON.stringify(output)},'profile'));app.whenReady().then(async()=>{const win=new BrowserWindow({show:false,width:1120,height:840,webPreferences:{sandbox:true,backgroundThrottling:false}});const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3)errors.push(message)});try{await win.loadURL(${JSON.stringify(url)});for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript('Boolean(document.querySelector("#plans"))'))break;await new Promise(r=>setTimeout(r,50));}const click=async text=>{await win.webContents.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(text)+')?.click()');await new Promise(r=>setTimeout(r,80));};assert.ok(await win.webContents.executeJavaScript('!!document.querySelector("button[aria-label=从断点继续] svg")'));assert.equal(await win.webContents.executeJavaScript('Boolean(document.querySelector("textarea"))'),false);fs.writeFileSync(path.join(${JSON.stringify(output)},'overview.png'),(await win.webContents.capturePage()).toPNG());await click('执行记录');await win.webContents.capturePage();await new Promise(r=>setTimeout(r,100));assert.ok(await win.webContents.executeJavaScript('Boolean(document.querySelector("details svg"))'));fs.writeFileSync(path.join(${JSON.stringify(output)},'activity.png'),(await win.webContents.capturePage()).toPNG());await click('任务详情');
   assert.ok(await win.webContents.executeJavaScript('document.body.textContent.includes("政策原文与适用说明")'));
   const js=async code=>{
     try{return await win.webContents.executeJavaScript(code)}
@@ -109,10 +105,6 @@ try {
     await settle();
   };
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
-  await click('新建后台任务');
-  assert.equal(await js('document.activeElement.id'),'edit-task-goal');
-  await click('开始任务');
-  assert.equal(await js('window.created'),'生成一份报告');
   await js('window.showHistory()');await settle();
   await click('执行记录');
   assert.ok(await js('document.querySelector("[aria-label=执行时间线]").textContent.includes("HTTP 429")'));
@@ -125,7 +117,7 @@ try {
     await settle();
     assert.ok(await js('document.querySelector("main").innerText.includes("等待工具操作确认")'));
     assert.equal(await js('!!document.querySelector("dialog[open]")'),false);
-    await js('document.querySelector("#create").focus()');
+    await js('document.querySelector("#plans").focus()');
     await press('Tab',9);
     assert.equal(await js('document.activeElement.innerText'),'核对操作');
     await press('Enter',13);
@@ -227,7 +219,7 @@ try {
   assert.equal(await js('window.plans[0].watch.status'),'completed');
   assert.ok(await js('document.body.innerText.includes("已匹配")'));
   win.webContents.debugger.detach();
-  assert.deepEqual(errors,[]);console.log('Task workspace UI checks passed: chat actions, approvals, editing, sources, creation, schedules, narrow layout.');console.log(${JSON.stringify(output)});app.exit(0);}catch(e){console.error(e);app.exit(1)}});`);
+  assert.deepEqual(errors,[]);console.log('Task workspace UI checks passed: chat actions, approvals, editing, sources, schedules, narrow layout.');console.log(${JSON.stringify(output)});app.exit(0);}catch(e){console.error(e);app.exit(1)}});`);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const code = await new Promise((resolve, reject) => { const child = spawn(require('electron'), [electronFile], { env, windowsHide: true, stdio: 'inherit' }); child.on('error', reject); child.on('exit', resolve); });
   if (code !== 0) throw new Error(`UI verification failed: ${code}`);

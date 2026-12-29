@@ -1,6 +1,6 @@
 import type { Plan } from '../../shared/automation'
 import { scheduleTime } from './scheduleRequest'
-import { getTaskMessageContent, hasBoundChat, mergeTaskRuns, routeTask, runChatId, scheduleChatId } from './taskChat'
+import { hasBoundChat, mergeTaskRuns, routeTask, runChatId, scheduleChatId } from './taskChat'
 import type { ConversationModel } from '../../shared/conversationModel'
 import { answerView } from '../../shared/answerView'
 import { UIHost, type UIRequest, type Surface, type Fields } from './components/OpenUISurface'
@@ -9,13 +9,11 @@ import type { PreviewTarget } from '../../shared/preview'
 import DiagnosticReport from './components/DiagnosticReport'
 import TracePanel, { type TraceSummary } from './components/TracePanel'
 import StorageSettings from './components/StorageSettings'
-import { shouldStartBackgroundTask } from './backgroundTaskRouting'
 import { FormInput, FormNumberInput, FormTextarea } from './components/FormField'
 import { createModelSettingsAutoSave, type ModelSaveState } from './modelSettingsAutoSave'
 import ApprovalSettings from './components/ApprovalSettings'
 import AppearanceSettings from './components/AppearanceSettings'
 import { enabledProfileModels, type ThinkingLevel } from '../../shared/modelAvailability'
-﻿import {markAuthored} from '../../shared/memory'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import Sidebar from './components/Sidebar'
 import ConversationSearch from './components/ConversationSearch'
@@ -33,7 +31,7 @@ import KnowledgeBasePanel from './components/KnowledgeBase'
 import OutputCenter from './components/OutputCenter'
 import type { ActiveTask, MainView } from './components/Sidebar'
 import ExtensionCenter from './components/ExtensionCenter'
-import { TaskChat, TaskEditor } from './components/TaskControls'
+import { TaskChat } from './components/TaskControls'
 import TaskPanel from './components/TaskPanel'
 import WechatBotPanel from './components/WechatBotPanel'
 import WechatBotSettings from './components/WechatBotSettings'
@@ -93,37 +91,6 @@ const TitleBar: React.FC<{ collapsed: boolean; onToggle?: () => void }> = ({ col
     </button>}
   </>
 )
-
-const TASK_MODEL_INFO = {
-  model: 'Task Runner',
-  scene: '后台任务',
-} as const
-
-function buildTaskTitle(prompt: string): string {
-  return prompt.slice(0, 60) + (prompt.length > 60 ? '…' : '')
-}
-
-function createPendingTaskSnapshot(taskId: string, prompt: string): Task {
-  const now = Date.now()
-  return {
-    id: taskId,
-    title: buildTaskTitle(prompt),
-    prompt,
-    status: 'pending',
-    steps: [],
-    result: '',
-    outputFiles: [],
-    checkpoint: {
-      node: 'created',
-      round: 0,
-      toolCallCount: 0,
-      updatedAt: now,
-      canResume: true,
-    },
-    createdAt: now,
-    updatedAt: now,
-  }
-}
 
 type KnowledgeBase = {
   id: string
@@ -497,7 +464,6 @@ const App: React.FC = () => {
   const [projectError, setProjectError] = useState('')
   useEffect(() => { window.electronAPI.projects.list().then(setProjects).catch(e => setProjectError(String(e))) }, [])
   const [activeKbId, setActiveKbId] = useState<string | null>(null)
-  const [taskDraft, setTaskDraft] = useState<string | null>(null)
   const removedTasks = useRef(new Set<string>())
   const [activeTasks, setActiveTasks] = useState<ActiveTask[]>([])
   const ragFilesRef = useRef<RagFileMeta[]>([])
@@ -1907,8 +1873,7 @@ const App: React.FC = () => {
       documentAttachments: RagFileMeta[] = [],
       skillId?: string,
       sideTarget?: Conversation,
-      schedule?: Plan,
-      background?: { selection?: ConversationModel }
+      schedule?: Plan
     ) => {
       if (!sideTarget && isRagProcessing) return
 
@@ -1975,80 +1940,6 @@ const App: React.FC = () => {
       }
 
       const knowledge = buildKnowledgeOptions(agents.find(agent => agent.id === targetConv.agentProfileId))
-      if (!sideTarget && (background || shouldStartBackgroundTask(text, {
-        projectId: targetConv.projectId,
-        hasAttachments: Boolean(attachments.length || documentAttachments.length || ragFilesRef.current.length),
-        hasKnowledge: Boolean(targetConv.knowledgeBaseId || knowledge.ragOnly || knowledge.kbIds?.length),
-      }))) {
-        markConversationLoading(convId)
-        const userMsg = createMessage('user', text, attachments, documentAttachments)
-        const isFirstMsg = targetConv.messages.length === 0
-        const newTitle = isFirstMsg ? generateTitle(text) : targetConv.title
-
-        const taskStartedAt = Date.now()
-        try {
-          // The manual form retains its draft if submission fails. Persist only
-          // its destination until creation succeeds, avoiding a phantom prompt.
-          await persistConversation(background ? targetConv :
-            { ...targetConv, title: newTitle, messages: [...targetConv.messages, userMsg] })
-          if (!attachments.length && !documentAttachments.length && !skillId &&
-              (background?.selection ?? targetConv.modelSelection ?? defaultConversationModel(modelConfig))?.provider === 'ollama')
-            markAuthored(userMsg.id)
-          const taskId = await window.electronAPI.task.create(text, targetConv.agentProfileId, 'chat', convId, background?.selection)
-          // A failed snapshot read must not prompt the user to submit a second run.
-          const task = (await window.electronAPI.task.get(taskId).catch(() => null)) ??
-            { ...createPendingTaskSnapshot(taskId, text), conversationId: convId, updatedAt: taskStartedAt }
-          const taskMessage: Message = {
-            id: uuidv4(),
-            createdAt: Date.now(),
-            role: 'assistant',
-            answerView: answerView(text),
-            content: getTaskMessageContent(task),
-            task,
-            modelInfo: TASK_MODEL_INFO,
-          }
-          const updatedConversation: Conversation = {
-            ...targetConv,
-            title: newTitle,
-            messages: [...targetConv.messages, userMsg, taskMessage],
-            updatedAt: Date.now(),
-          }
-
-          setConversations((prev) => prev.map((conversation) =>
-            conversation.id === convId ? updatedConversation : conversation
-          ))
-          persistConversation(updatedConversation)
-          if (isFirstMsg) void summarizeTitle(convId, userMsg)
-        } catch (error) {
-          if (background) throw error
-          const errorText = error instanceof Error ? error.message : '任务创建失败'
-          const errorMessage: Message = {
-            id: uuidv4(),
-            createdAt: Date.now(),
-            role: 'assistant',
-            content: `错误：${errorText}`,
-            isError: true,
-            durationMs: Math.max(0, Date.now() - taskStartedAt),
-            modelInfo: TASK_MODEL_INFO,
-          }
-          const updatedConversation: Conversation = {
-            ...targetConv,
-            title: newTitle,
-            messages: [...targetConv.messages, userMsg, errorMessage],
-            updatedAt: Date.now(),
-          }
-
-          setConversations((prev) => prev.map((conversation) =>
-            conversation.id === convId ? updatedConversation : conversation
-          ))
-          persistConversation(updatedConversation)
-        } finally {
-          clearConversationLoading(convId)
-        }
-
-        return true
-      }
-
       const currentRagFiles = sideTarget ? [] : ragFilesRef.current
       const activeRagContextId = currentRagFiles.length > 0 ? ragContextId : undefined
       const userMsg: Message = {
@@ -2462,8 +2353,6 @@ const App: React.FC = () => {
         knowledgeState={settingsLoading.knowledge ? 'loading' : settingsLoadErrors.knowledge ? 'error' : 'ready'}
         onRetryKnowledge={() => void refreshModelConfig('knowledge')}
         projectMode={Boolean(activeProject)}
-        onBackgroundTask={activeProjectId || (activeConversation ? activeConversation.knowledgeBaseId : pendingKnowledgeBaseId)
-          ? undefined : () => setTaskDraft(composerDraft.getSnapshot().input)}
         onSend={handleSend}
         onAbort={handleAbort}
         isLoading={activeIsLoading}
@@ -2481,13 +2370,6 @@ const App: React.FC = () => {
 
   return (
     <div className={styles.app}>
-      {taskDraft !== null && <TaskEditor source={{ modelConfig, localModels: selectableModels }}
-        initial={{ goal: taskDraft, selection: selectedModel }} close={() => setTaskDraft(null)}
-        start={async (goal, selection) => {
-          if (!await handleSend(goal, [], [], undefined, undefined, undefined, { selection }))
-            throw new Error('当前会话正忙，请稍后重试。')
-          composerDraft.update(draft => draft.input === taskDraft ? { ...draft, input: '' } : draft)
-        }}/>}
       {Object.keys(conversationSaveErrors).length > 0 && <div role="alert" style={{ position: 'fixed', top: 42, left: '25%', right: 24, zIndex: 10000, padding: 12, background: 'var(--ui-surface-warning)', border: '1px solid var(--ui-color-warning)', borderRadius: 8 }}>
         <strong>有 {Object.keys(conversationSaveErrors).length} 个对话尚未保存，请暂勿退出。</strong>
         <span> {Object.values(conversationSaveErrors)[0]} </span>

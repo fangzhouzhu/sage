@@ -237,7 +237,7 @@ async function check(url, output, automationOnly) {
     await moveTo(badge)
     assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'搜索计划')
     assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] button"),b=>b.textContent)'),['周报进行中','较早记录排队中'])
-    assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] [role=img]"),icon=>icon.getAttribute("aria-label"))'), ['定时任务','后台任务'])
+    assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] [role=img]"),icon=>icon.getAttribute("aria-label"))'), ['定时任务','历史任务'])
     await moveTo('[aria-label=活动任务] button:last-child')
     await wait(300)
     await click('较早记录排队中')

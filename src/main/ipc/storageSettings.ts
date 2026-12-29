@@ -70,7 +70,7 @@ export function registerStorageSettings(isChatBusy: () => boolean) {
     const path = result.filePaths[0]
     if (result.canceled || !path) return { ok: false, message: '已取消导入' }
     return exclusive(async () => {
-      if (hasActiveTasks() || isChatBusy()) throw new Error('请先停止正在执行的聊天和后台任务，再导入备份。')
+      if (hasActiveTasks() || isChatBusy()) throw new Error('请先停止正在执行的聊天和定时任务，再导入备份。')
       await flushTaskWrites()
       const ext = extname(path).toLowerCase()
       if (!['.json', '.sqlite', '.zip'].includes(ext)) throw new Error('备份文件格式不受支持。')

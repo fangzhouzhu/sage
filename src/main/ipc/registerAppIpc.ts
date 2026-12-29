@@ -19,7 +19,6 @@ import {
 } from "../agent";
 import { testOpenAICompatibleApi } from "../openaiCompatible";
 import {
-  getConversationMeta,
   listConversations,
   firstUserText,
   loadConversationAsync,
@@ -40,7 +39,6 @@ import {
   type OnlineProviderSettings,
 } from "../storage";
 import {
-  createAndRunTask,
   listTasks,
   recordTaskChat,
   getTask,
@@ -226,17 +224,6 @@ export function registerAppIpcHandlers(): void {
     await setActiveId(id);
   });
 
-  ipcMain.handle("task:create", (_event, prompt: string, agentProfileId?: string | null, source?: "chat", conversationId?: string, modelSelection?: import("../../shared/conversationModel").ConversationModel) => {
-    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100_000) throw new Error('任务描述不能为空且不能超过 100000 字符。');
-    if (agentProfileId != null && typeof agentProfileId !== 'string') throw new Error('智能体 ID 无效。');
-    if (source === 'chat') {
-      const origin = typeof conversationId === 'string' && getConversationMeta(conversationId);
-      if (!origin) throw new Error('找不到发起任务的会话，请重新打开会话。');
-      return createAndRunTask(prompt, agentProfileId, undefined, 'regular', modelSelection ?? origin.modelSelection, origin.id);
-    }
-    return createAndRunTask(prompt, agentProfileId, undefined, 'task', modelSelection);
-  });
-
   ipcMain.handle("task:list", (_event, forChat?: boolean) => {
     return listTasks(forChat === true);
   });
@@ -252,19 +239,19 @@ export function registerAppIpcHandlers(): void {
   });
 
   ipcMain.handle("task:pause", (_event, id: string) => {
-    return pauseTask(id);
+    return !!getTask(id)?.scheduleId && pauseTask(id);
   });
 
   ipcMain.handle("task:resume", (_event, id: string) => {
-    return resumeTask(id);
+    return !!getTask(id)?.scheduleId && resumeTask(id);
   });
 
-  ipcMain.handle("task:submit-input", (_event, id: string, input: string) => submitTaskInput(id, input));
+  ipcMain.handle("task:submit-input", (_event, id: string, input: string) => !!getTask(id)?.scheduleId && submitTaskInput(id, input));
 
-  ipcMain.handle("task:edit", (_event, id: string, prompt: string, run: boolean, selection?: import("../../shared/conversationModel").ConversationModel | null) => editTask(id, prompt, run, selection));
+  ipcMain.handle("task:edit", (_event, id: string, prompt: string, run: boolean, selection?: import("../../shared/conversationModel").ConversationModel | null) => !!getTask(id)?.scheduleId && editTask(id, prompt, run, selection));
 
   ipcMain.handle("task:rerun", (_event, id: string) => {
-    return rerunTask(id);
+    return !!getTask(id)?.scheduleId && rerunTask(id);
   });
 
   ipcMain.handle("task:delete", (_event, id: string) => {

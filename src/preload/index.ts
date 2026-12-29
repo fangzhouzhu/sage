@@ -862,8 +862,6 @@ const api = {
   task: {
     submitInput: (id: string, input: string): Promise<boolean> => ipcRenderer.invoke("task:submit-input", id, input),
     retrySave: (): Promise<void> => ipcRenderer.invoke('task:retry-save'),
-    create: (prompt: string, agentProfileId?: string | null, source?: 'chat', conversationId?: string, selection?: import('../shared/conversationModel').ConversationModel): Promise<string> =>
-      ipcRenderer.invoke("task:create", prompt, agentProfileId, source, conversationId, selection),
     list: (forChat?: boolean): Promise<Task[]> => ipcRenderer.invoke("task:list", forChat),
     get: (id: string): Promise<Task | null> =>
       ipcRenderer.invoke("task:get", id),

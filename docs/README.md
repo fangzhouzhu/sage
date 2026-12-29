@@ -13,7 +13,7 @@
 | 如何启动、接入模型、第一次提问 | [快速开始](../README.md#快速开始) |
 | 对话、项目、附件、知识库、技能和备份 | [使用指南](user-guide.md) |
 | 哪些动作会询问，哪些操作可能改动本机文件 | [操作审批与文件访问](agent-permissions.md) |
-| 如何创建、定时执行、恢复和验收任务 | [后台任务与执行流程](general-task-engine.md) |
+| 如何创建、定时执行、恢复和验收任务 | [定时任务与执行流程](general-task-engine.md) |
 | 如何接入微信通道和本机接口 | [OpenClaw 接入](openclaw-sage-agent.md) |
 | 请求如何跨进程处理，数据保存在哪里 | [技术架构](technical-architecture.md) |
 | 迁移、备份、凭据、异常退出和故障排查 | [系统可靠性](system-reliability.md) |
@@ -28,7 +28,7 @@
 | 编译后沙箱、订阅协议 | `npm run test:sandbox`、`npm run test:chatgpt-plan` |
 | 模型、附件、知识库 | `npm run test:model-settings`、`npm run test:readiness`、`npm run test:knowledge` |
 | 运行时、项目、撤销与恢复 | `npm run test:runtime`、`npm run test:projects`、`npm run test:changes`、`npm run test:recovery` |
-| 工作区、MCP、计划与后台任务 | `npm run test:workbench`、`npm run test:tasks`、`npm run test:task-ui` |
+| 工作区、MCP、聊天与定时任务 | `npm run test:workbench`、`npm run test:tasks`、`npm run test:task-ui` |
 | 存储、权限、凭据与退出 | `npm run test:storage`、`npm run test:system`、`npm run test:trust` |
 | 界面和交互 | `npm run test:navigation-ui`、`npm run test:appearance-ui`、[三阶段人工回归清单](testing/sky-regression-19.md) |
 | 工程回放与模型对比 | [编码评估说明](../evals/coding/README.md) |

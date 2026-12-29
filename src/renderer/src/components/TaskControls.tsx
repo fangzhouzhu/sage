@@ -1,3 +1,4 @@
+import { DraftAction } from './MessageBlocks'
 import React, { useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -32,20 +33,17 @@ function taskModel(task: Task) {
   return task.draftPrompt && task.draftModelSelection !== undefined ? task.draftModelSelection ?? undefined : task.modelSelection
 }
 
-export function TaskEditor({ task, close, source, initial, start }: {
+function TaskEditor({ task, close, source }: {
+  task: Task
   source: ModelSource
   close: (result?: 'saved' | 'started') => void
-} & ({ task: Task; initial?: never; start?: never } | {
-  task?: never
-  initial: { goal: string; selection?: Task['modelSelection'] }
-  start: (goal: string, selection?: Task['modelSelection']) => Promise<void>
-})) {
+}) {
   const dialog = React.useRef<HTMLDialogElement>(null)
-  const prompt = task ? task.draftPrompt ?? task.prompt : initial.goal
+  const prompt = task.draftPrompt ?? task.prompt
   const suffix = /\n\n请生成 (PDF|Markdown|PPTX) 文件。$/.exec(prompt)
   const [goal, setGoal] = useState(() => suffix ? prompt.slice(0, suffix.index) : prompt)
   const [format, setFormat] = useState(suffix?.[1] ?? 'auto')
-  const [selection, setSelection] = useState(() => task ? taskModel(task) : initial.selection)
+  const [selection, setSelection] = useState(() => taskModel(task))
   const [run, setRun] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -61,11 +59,6 @@ export function TaskEditor({ task, close, source, initial, start }: {
     setSaving(true)
     setError('')
     try {
-      if (!task) {
-        await start(taskRequest(goal, format), selection)
-        close('started')
-        return
-      }
       if (!await window.electronAPI.task.edit(task.id, taskRequest(goal, format), run, selection ?? null)) {
         setError('任务状态已变化，暂时无法保存。请检查任务状态后重试。')
         return
@@ -81,7 +74,7 @@ export function TaskEditor({ task, close, source, initial, start }: {
   return <dialog className={styles.editor} aria-labelledby="edit-task-title" ref={dialog}
     onCancel={event => { event.preventDefault(); if (!saving) close() }}>
     <form onSubmit={submit} aria-busy={saving}>
-      <h2 id="edit-task-title">{task ? '编辑任务' : '新建后台任务'}</h2>
+      <h2 id="edit-task-title">编辑任务</h2>
       <div className={styles.editorBody}>
         <label htmlFor="edit-task-goal">任务要求</label>
         <FormTextarea id="edit-task-goal" rows={8} required maxLength={100000} disabled={saving}
@@ -97,16 +90,16 @@ export function TaskEditor({ task, close, source, initial, start }: {
           disabled={saving} value={format} onChange={setFormat} />
         <label htmlFor="edit-task-model">执行模型</label>
         <ModelSelect {...source} task id="edit-task-model" disabled={saving} selection={selection} onChange={setSelection} />
-        {task ? <><label className={styles.autoRun}><input type="checkbox" checked={run} disabled={saving}
+        <label className={styles.autoRun}><input type="checkbox" checked={run} disabled={saving}
           onChange={event => setRun(event.target.checked)} />保存后自动执行</label>
         <p>{run ? '将从头执行并重置上次执行记录，已生成的文件会保留。' : '保存后保留上次结果，稍后可点击“开始执行”。'}
-          {task.scheduleId && '仅修改本次任务，不影响定时计划。'}</p></> : <p>任务只使用以上要求，不附带聊天历史。结果将发回当前对话。</p>}
+          仅修改本次任务，不影响定时计划。</p>
       </div>
       {error && <p role="alert">{error}</p>}
       <footer>
         <FormButton variant="cancel" disabled={saving} onClick={() => close()}>取消</FormButton>
-        <PrimaryButton icon={!task || run ? 'play' : 'check'} type="submit" disabled={saving || !goal.trim()}>
-          {saving ? '正在提交…' : !task ? '开始任务' : run ? '保存并执行' : '保存修改'}
+        <PrimaryButton icon={run ? 'play' : 'check'} type="submit" disabled={saving || !goal.trim()}>
+          {saving ? '正在提交…' : run ? '保存并执行' : '保存修改'}
         </PrimaryButton>
       </footer>
     </form>
@@ -222,6 +215,8 @@ export function TaskControls({ task }: { task: Task }) {
 
 function Controls({ source, approvals, remove, selected }: TaskContext & { selected: Task }) {
     const { confirm } = useAppDialog()
+    const append = React.useContext(DraftAction)
+    const scheduled = Boolean(selected.scheduleId)
     const [editing, setEditing] = useState<Task | null>(null)
     const [tab, setTab] = useState('')
     const [input, setInput] = useState('')
@@ -251,33 +246,37 @@ function Controls({ source, approvals, remove, selected }: TaskContext & { selec
     const attempt = selected?.attempts?.at(-1);
     const latest = selected && selected.steps.length > (attempt?.firstStep ?? 0) ? selected.steps.at(-1) : undefined;
     const lastError = latest?.type === 'error' ? latest.content : undefined;
-    const recoverable = !selected?.draftPrompt && selected?.workflow?.recoverable && ['failed', 'blocked'].includes(selected.status);
+    const recoverable = scheduled && !selected?.draftPrompt && selected?.workflow?.recoverable && ['failed', 'blocked'].includes(selected.status);
     const plan = selected?.steps.filter(step => step.type === 'plan').at(-1)?.content;
     const accepted = selected?.verification?.passed && !selected.evidenceIssues?.length;
     const reason = selected?.inputRequest || selected?.workflow?.failure?.message || lastError;
-    return <section className={styles.controls} aria-label={selected.scheduleId ? "定时任务执行" : "后台任务"} aria-busy={busy}>
+    return <section className={styles.controls} aria-label={selected.scheduleId ? "定时任务执行" : "历史任务"} aria-busy={busy}>
       {error && <p role="alert" className={styles.error}>{error}</p>}
       <div className={styles.actions} role="group" aria-label="任务操作">
-        {selected.draftPrompt && <span>待执行</span>}
+        {!scheduled && append && <button type="button" className={styles.toggle}
+          onClick={() => append(selected.draftPrompt ?? selected.prompt)}>
+          <AppIcon name="chat" size={15} />带入输入框
+        </button>}
+        {scheduled && selected.draftPrompt && <span>待执行</span>}
         <ApprovalAction waiting={selected.status === 'waiting_for_approval'} inbox={approvals} conversationId={`task:${selected.id}`} />
-            {selected.draftPrompt && <PrimaryButton icon="play" disabled={busy}
+            {scheduled && selected.draftPrompt && <PrimaryButton icon="play" disabled={busy}
               onClick={() => void action(async () => {
                 if (!await window.electronAPI.task.rerun(selected.id)) return false
                 setTab('')
               })}>开始执行</PrimaryButton>}
-            {!selected.draftPrompt && selected.status === 'completed' && <button type="button" className={styles.toggle} disabled={busy} onClick={() => void rerun(selected.id)}><AppIcon name="restart" size={15} />重新执行</button>}
-            {selected.status === 'running' && <TaskAction icon="pause" label="暂停任务" hint="保留进度，可随时继续"
+            {scheduled && !selected.draftPrompt && selected.status === 'completed' && <button type="button" className={styles.toggle} disabled={busy} onClick={() => void rerun(selected.id)}><AppIcon name="restart" size={15} />重新执行</button>}
+            {scheduled && selected.status === 'running' && <TaskAction icon="pause" label="暂停任务" hint="保留进度，可随时继续"
               disabled={busy} onClick={() => void action(() => window.electronAPI.task.pause(selected.id))} />}
-            {(selected.status === 'paused' || recoverable) && <TaskAction icon="play"
+            {scheduled && (selected.status === 'paused' || recoverable) && <TaskAction icon="play"
               label={selected.status === 'paused' ? '继续任务' : '从断点继续'} hint="复用已完成的工作"
               disabled={busy} onClick={() => void action(() => window.electronAPI.task.resume(selected.id))} />}
-            {!selected.draftPrompt && ['pending', 'running', 'paused', 'waiting_for_approval', 'waiting_for_input', 'blocked'].includes(selected.status) &&
+            {!selected.draftPrompt && (scheduled ? ['pending', 'running', 'paused', 'waiting_for_approval', 'waiting_for_input', 'blocked'] : ['pending', 'running', 'waiting_for_approval']).includes(selected.status) &&
               <TaskAction icon="stop" label="停止执行" hint="保留已有资料和文件" disabled={busy} onClick={() => void action(async () => {
-                if (await confirm({ title: '停止任务', message: '结束本次执行？已取得的资料和文件会保留；暂停可稍后继续。', confirmText: '停止执行' }))
+                if (await confirm({ title: '停止任务', message: '结束本次执行？已取得的资料和文件会保留。', confirmText: '停止执行' }))
                   return window.electronAPI.task.cancel(selected.id);
               })} />}
             <ActionMenu icon="more" label="更多任务操作" disabled={busy} items={[
-              ...(active.has(selected.status) ? [] : [
+              ...(!scheduled || active.has(selected.status) ? [] : [
                 { label:'编辑任务', icon:'edit' as const, onSelect: () => setEditing(selected) }
               ]),
               { label:'删除记录', icon:'trash', danger:true, onSelect: () => void action(async () => {
@@ -292,7 +291,7 @@ function Controls({ source, approvals, remove, selected }: TaskContext & { selec
           </button>)}
       </div>
         {selected.persistenceError && <div className={styles.notice} role="alert"><strong>进度尚未保存</strong><p>{selected.persistenceError}</p><button onClick={() => void action(() => window.electronAPI.task.retrySave())}>重试保存</button></div>}
-        {!selected.draftPrompt && attention.has(selected.status) && <section className={styles.attention} role="status">
+        {scheduled && !selected.draftPrompt && attention.has(selected.status) && <section className={styles.attention} role="status">
           <div>
             <strong>{selected.status === 'waiting_for_input' ? '等待补充信息'
               : selected.status === 'waiting_for_approval' ? '等待工具操作确认'
@@ -301,7 +300,7 @@ function Controls({ source, approvals, remove, selected }: TaskContext & { selec
           </div>
           {reason && <details><summary><DisclosureChevron />查看原因</summary><p>{reason}</p></details>}
         </section>}
-        {!selected.draftPrompt && (selected.status === 'waiting_for_input' || selected.status === 'blocked' && selected.inputRequest) &&
+        {scheduled && !selected.draftPrompt && (selected.status === 'waiting_for_input' || selected.status === 'blocked' && selected.inputRequest) &&
           <form onSubmit={event => {
             event.preventDefault()
             void action(async () => {
@@ -318,7 +317,7 @@ function Controls({ source, approvals, remove, selected }: TaskContext & { selec
               <time>创建于 {time(selected.createdAt)}</time><h3>任务目标</h3>
               <p className={styles.modelName}>执行模型 · {modelLabel(source.modelConfig, taskModel(selected))}</p>
               <p className={styles.request}>{selected.draftPrompt ?? selected.prompt}</p>
-              {selected.draftPrompt && <p className={styles.muted}>修改已保存。开始执行后会重置上次执行记录，已生成的文件会保留。</p>}
+              {scheduled && selected.draftPrompt && <p className={styles.muted}>修改已保存。开始执行后会重置上次执行记录，已生成的文件会保留。</p>}
               {!selected.draftPrompt && plan && <><h3>执行计划</h3><Markdown text={plan} /></>}
             {!!selected.evidenceIssues?.length && <section className={styles.section}><h3>待核对事项</h3><ul>{selected.evidenceIssues.map(issue => <li key={issue}>{issue}</li>)}</ul></section>}
             {!!selected.evidence?.length && <details className={styles.extra}>
@@ -328,7 +327,7 @@ function Controls({ source, approvals, remove, selected }: TaskContext & { selec
             {selected.verification && <details className={styles.extra}><summary><DisclosureChevron />成果验收
               <span className={accepted ? styles.completed : styles.failure}>{accepted ? '已通过' : '尚未通过'}</span></summary>{selected.verification.checks.map((check, index) => <p key={index}>{check.ok ? <AppIcon name="check" size={14} /> : '·'} {check.message}</p>)}</details>}
               <div className={styles.actions} aria-label="管理任务">
-                {!selected.draftPrompt && selected.status !== 'completed' && !active.has(selected.status) &&
+                {scheduled && !selected.draftPrompt && selected.status !== 'completed' && !active.has(selected.status) &&
                   <TaskAction icon="restart" label="重新执行" hint="从头执行，重新建立执行记录"
                     disabled={busy} onClick={() => void rerun(selected.id)} />}
               </div>

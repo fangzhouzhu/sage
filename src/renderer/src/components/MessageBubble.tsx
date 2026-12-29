@@ -727,7 +727,7 @@ const MessageBubble: React.FC<Props> = ({
               {created && Number.isFinite(created.getTime()) && <time className={styles.scheduleTime} dateTime={created.toISOString()}>
                 {created.toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}
               </time>}
-              <span className={styles.scheduleOrigin}><AppIcon name={scheduled ? 'clock' : 'tasks'} size={14} />{scheduled ? '由定时任务发送' : '后台任务'}</span>
+              <span className={styles.scheduleOrigin}><AppIcon name={scheduled ? 'clock' : 'tasks'} size={14} />{scheduled ? '由定时任务发送' : '历史任务'}</span>
             </>}
             {attachments.map(attachment => (
               <div key={attachment.id} className={`${styles.bubble} ${styles.userBubble} ${styles.imageOnlyBubble}`}>

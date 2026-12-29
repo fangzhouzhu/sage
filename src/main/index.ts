@@ -1739,6 +1739,8 @@ ${context}
                 matchedSkill?.skill,
                 activeAttachments,
                 onModelRetry,
+                false,
+                message,
               );
             } catch (ragErr) {
               if (ragErr instanceof ModelTransportError || firstTokenSent || toolCount > 0 || signal.aborted) throw ragErr;
@@ -1807,6 +1809,8 @@ ${context}
               matchedSkill?.skill,
               activeAttachments,
               onModelRetry,
+              false,
+              message,
             );
           } else if (useTools) {
             await chatWithAgent(

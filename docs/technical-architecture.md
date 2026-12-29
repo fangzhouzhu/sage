@@ -59,11 +59,11 @@ flowchart TD
 
 | 场景 | 主进程行为 |
 | --- | --- |
-| 普通聊天 | 使用聊天上下文。命中工具或复杂任务路由时，可改用 Agent 路径。 |
+| 普通聊天 | 沿用聊天上下文和模型，按需使用工具及[交付检查](../src/main/runtime/chatDelivery.ts)，不进入定时任务队列。 |
 | 普通文档附件 | 本机解析并选取文字，交给聊天模型。也选中知识库时可补充检索片段。 |
 | 知识库问答 | 通常走 `rag` 路径。显式选择知识库且带图片时使用聊天模型并检查视觉能力。无结果时按策略提示或回退。 |
 | 项目会话 | 在已授权目录内执行项目流程，附件和绑定资料作为参考，文件操作受项目权限约束。 |
-| 后台任务 | 由独立工作流推进，保留任务状态、执行回执及成果验收记录。 |
+| 定时任务 | 由独立工作流推进，保留任务状态、执行回执及成果验收记录。 |
 
 ### 协议与上下文边界
 
@@ -71,7 +71,7 @@ flowchart TD
 
 [订阅 Responses](../src/main/runtime/chatgptPlanResponses.ts)以 `store:false` 请求。完整工具轮按原序保留在主进程 WeakMap，以原调用对象、参数签名、账号引用和请求模型匹配。只有全部回执配对才回放。切换身份、重启或序列化后不会带出加密推理。未将订阅路由接到普通计费 API。
 
-[上下文管理](../src/main/runtime/modelContext.ts)为工具定义和输出预留预算，沿用项目的窗口估计。本地默认 32,768，部分在线系列 128,000，其他 65,536。估算值不代表供应商实际限制。工具聊天、项目和普通任务在发送前按需压缩，优先保留目标、约束和带来源的片段，整组淘汰旧工具轮。任务长结果保留在工作流回执，发给模型的单条工具结果最多 10,000 字符。个人与项目记忆沿用手动开关。附件、网页与历史记录只作材料，执行权限始终由主进程检查。
+[上下文管理](../src/main/runtime/modelContext.ts)为工具定义和输出预留预算，沿用项目的窗口估计。本地默认 32,768，部分在线系列 128,000，其他 65,536。估算值不代表供应商实际限制。工具聊天、项目和定时任务在发送前按需压缩，优先保留目标、约束和带来源的片段，整组淘汰旧工具轮。任务长结果保留在工作流回执，发给模型的单条工具结果最多 10,000 字符。个人与项目记忆沿用手动开关。附件、网页与历史记录只作材料，执行权限始终由主进程检查。
 
 ## 附件、知识库与引用
 
@@ -87,7 +87,7 @@ flowchart TD
 
 ## 工具、项目与任务
 
-[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。每个新工具回执包含 `runId`、`stepId`、`attempt`、`callId`、`status`、`timestamp` 和只含工具名称与轮次的 `payload`。旧回执允许缺少新增字段。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，聊天及其后台任务使用常规审批设置，定时任务和旧版独立任务使用任务审批设置。
+[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。每个新工具回执包含 `runId`、`stepId`、`attempt`、`callId`、`status`、`timestamp` 和只含工具名称与轮次的 `payload`。旧回执允许缺少新增字段。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，聊天使用常规审批设置，定时任务使用任务审批设置。
 
 项目执行使用[变更记录](../src/main/runtime/codeChanges.ts)、[验证计划](../src/main/runtime/projectVerification.ts)和[检查点](../src/main/runtime/projectCheckpoint.ts)。恢复时核对原有结果、权限和文件版本。工作树按会话隔离，直接编辑同一主目录的会话共享磁盘变更。
 
@@ -102,7 +102,7 @@ flowchart TD
 | 会话、消息与项目检查点 | [SQLite 会话库](../src/main/database/conversations.ts)使用 `conversations.sqlite`，会话搜索使用 [FTS5](../src/main/database/search.ts) |
 | 当前会话、模型配置、智能体 | [存储模块](../src/main/storage.ts)管理 `active.json`、`settings.json`、`agents.json` 等文件 |
 | 知识库 | `rag/knowledge-bases.json`、`rag/documents.json`、`rag/files/` 和 `rag/vectors/` |
-| 后台任务 | [任务宿主](../src/main/taskRunner.ts)通过[任务库](../src/main/database/tasks.ts)在 `tasks.sqlite` 事务中保存任务、工作流、执行意图与回执，另写 `tasks.json` 兼容副本 |
+| 定时任务 | [任务宿主](../src/main/taskRunner.ts)通过[任务库](../src/main/database/tasks.ts)在 `tasks.sqlite` 事务中保存任务、工作流、执行意图与回执，另写 `tasks.json` 兼容副本 |
 | 定时计划和 MCP 配置 | 保存在应用配置目录，与可迁移的业务数据分开 |
 
 模型调用、嵌入服务和联网工具各自决定哪些内容离开本机。使用本地聊天模型时也要检查向量服务和工具配置。[OpenClaw 接口](openclaw-sage-agent.md)只监听本机回环地址，使用独立的令牌和工具范围。备份、凭据与诊断的具体保护范围见[系统可靠性](system-reliability.md)。

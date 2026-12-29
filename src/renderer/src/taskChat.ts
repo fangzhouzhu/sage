@@ -57,7 +57,7 @@ export function mergeTaskRuns(
       ...previous, id: previous?.id ?? prefix + 'result-' + task.id, role: 'assistant',
       task, answerView: task.answerView ?? previous?.answerView,
       createdAt: task.updatedAt, content: getTaskMessageContent(task),
-      modelInfo: previous?.modelInfo ?? { model: 'Task Runner', scene: task.scheduleId ? '定时任务' : '后台任务' },
+      modelInfo: previous?.modelInfo ?? { model: 'Task Runner', scene: task.scheduleId ? '定时任务' : '历史任务' },
     }
     const prompt: Message = {
       id: prefix + 'prompt-' + task.id, role: 'user', createdAt: task.createdAt, content: task.prompt,
@@ -107,6 +107,8 @@ export function getTaskMessageContent(task: Task): string {
 
   if (task.status === 'failed') return `任务失败：${getTaskErrorSummary(task)}`
   if (task.status === 'cancelled') return '任务已取消，历史步骤已保留。'
+  if (!task.scheduleId && ['paused', 'blocked', 'waiting_for_input'].includes(task.status))
+    return '这是旧版任务记录。可将要求带入输入框，在当前对话中继续。'
   if (task.status === 'paused') return '任务已暂停，可继续执行。'
   if (task.status === 'blocked') return '任务已中断，请查看原因后继续处理。'
   if (task.status === 'waiting_for_approval' || task.status === 'waiting_for_input') {

@@ -34,7 +34,11 @@ export function checkTaskText(prompt: string, result: string) {
   }
   if (/(?:只|仅)(?:输出|返回|回复)(?:一个|合法的?|有效的?|纯|\s)*JSON(?!\s*文件)/i.test(prompt)) {
     let valid = true
-    try { JSON.parse(body) } catch { valid = false }
+    try {
+      const value = JSON.parse(body)
+      if (/JSON(?:格式)?\s*数组/i.test(prompt)) valid = Array.isArray(value)
+      if (/JSON(?:格式)?\s*对象/i.test(prompt)) valid = !!value && typeof value === 'object' && !Array.isArray(value)
+    } catch { valid = false }
     check(valid, '要求返回可解析的纯 JSON')
   }
   if (/(?:只|仅)(?:输出|返回|回复)(?:一个)?数字(?:[。！!，,]|$)/.test(prompt))

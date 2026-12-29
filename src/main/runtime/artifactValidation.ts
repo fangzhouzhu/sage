@@ -123,7 +123,7 @@ export async function verifyTaskArtifacts(
     if (/(?:^|[，,。；;\n])\s*(?:请)?(?:修改|编辑|替换|追加到)(?:文件|[^，,。；;\n]*\.\w+\b)/.test(task.prompt) && !task.outputFiles.length)
       checks.push({ ok: false, message: '要求修改文件，但未收到成功写入的工具回执' });
     if (/(?:^|[，,。；;\n])\s*(?:请)?(?:运行|执行)(?:全部|单元|回归)?测试(?:[，,。；;\n]|$)/.test(task.prompt))
-      checks.push({ ok: false, message: '后台任务无法验证测试执行结果，请在项目会话中运行并核对测试回执' });
+      checks.push({ ok: false, message: '无法验证测试执行结果，请在项目会话中运行并核对测试回执' });
   }
   const validFormats = new Set<string>();
   let validFiles = 0;
