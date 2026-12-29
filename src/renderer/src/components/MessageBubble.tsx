@@ -31,6 +31,7 @@ interface Props {
   message: Message
   isLoading: boolean
   isLast: boolean
+  request?: Message
   projectMode?: boolean
   awaitingApproval?: boolean
   readOnly?: boolean
@@ -717,6 +718,7 @@ const MessageBubble: React.FC<Props> = ({
   message,
   isLoading,
   isLast,
+  request,
   projectMode = false,
   awaitingApproval,
   readOnly = false,
@@ -859,6 +861,7 @@ const MessageBubble: React.FC<Props> = ({
           activity={activity}
           duration={duration}
           hasText={hasTextContent}
+          request={request}
           projectMode={projectMode}
           awaitingApproval={awaitingApproval}
           onPreviewFile={onPreviewFile}

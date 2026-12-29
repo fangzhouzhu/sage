@@ -12,8 +12,9 @@ import { writeAppLog } from './runtime/logger';
 import { AgentRuntime, isMutation, newRun, validBatch } from './runtime/agentRuntime';
 import type { CompatibleToolCall } from './openaiCompatible';
 import { currentProjectRoot, contextNotes } from './runtime/projectContext';
+import { publicPreview } from './runtime/projectWorkflow';
 import { chatWithProjectAgent } from './projectAgent';
-import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, withToolPermissions } from './runtime/toolPermissions';
+import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, requiresToolConfirmation, withToolPermissions } from './runtime/toolPermissions';
 import { createAssistantTextStream, markTruncatedReply, splitTruncatedReply, stripPrivateReasoning } from '../shared/assistantText';
 import { nativeMessages } from './runtime/nativeOllama';
 import { turnContext } from './runtime/modelContext';
@@ -938,14 +939,17 @@ function detectLocalSystemToolCall(
  */
 async function preCallTools(
   history: ChatMessage[], userMessage: string,
-  dispatch: (call: CompatibleToolCall) => Promise<string>,
+  runBatch: (calls: CompatibleToolCall[], append: (id: string, content: string) => void) => Promise<void>,
 ): Promise<PreCalledResult[]> {
   const results: PreCalledResult[] = [];
-  const run = async (toolName: string, args: Record<string, unknown>) => {
-    const result = await dispatch({ id: 'precall_' + results.length, type: 'function',
-      function: { name: toolName, arguments: JSON.stringify(args) } });
-    results.push({ toolName, args, result });
-    return result;
+  const run = async (toolName: string, ...inputs: Record<string, unknown>[]) => {
+    if (!inputs.length) return;
+    const calls = inputs.map((args, index): CompatibleToolCall => ({
+      id: 'precall_' + (results.length + index), type: 'function',
+      function: { name: toolName, arguments: JSON.stringify(args) },
+    }));
+    let next = 0;
+    await runBatch(calls, (_, result) => results.push({ toolName, args: inputs[next++], result }));
   };
   const local = detectLocalSystemToolCall(userMessage, history);
   const url = userMessage.match(/https?:\/\/[^\s）\)。，！？]+/)?.[0];
@@ -954,8 +958,9 @@ async function preCallTools(
   else if (url) await run('fetch_url', { url });
   else if (expression) await run('calculator', { expression });
   else if (shouldPreCallWebSearch(userMessage)) {
-    const result = await run('web_search', { query: userMessage.trim(), maxResults: 5 });
-    for (const link of extractSearchResultUrls(result).slice(0, 2)) await run('fetch_url', { url: link, maxLength: 3000 });
+    await run('web_search', { query: userMessage.trim(), maxResults: 5 });
+    const links = extractSearchResultUrls(results[0]?.result ?? '').slice(0, 2);
+    await run('fetch_url', ...links.map(url => ({ url, maxLength: 3000 })));
   }
   return results;
 }
@@ -1059,7 +1064,7 @@ export async function chatWithAgent(
   signal?: AbortSignal,
   skill?: SkillConfig | null,
   confirmTool?: (request: ToolApprovalRequest) => Promise<boolean>,
-  routeOverride?: Partial<RouteConfig> & { webOnly?: boolean; session?: string },
+  routeOverride?: Partial<RouteConfig> & { webOnly?: boolean; session?: string; onPreview?: (text: string) => void },
   attachments: ImageAttachment[] = [],
 ): Promise<string> {
   const route: RouteConfig = {
@@ -1142,9 +1147,9 @@ export async function chatWithAgent(
       onToolCall(call.function.name, args);
       onToolResult(call.function.name, value);
       append(call.id, value);
-    }, () => cancelled);
+    }, () => cancelled, () => !requiresToolConfirmation('fetch_url'));
   };
-  const preResults = webOnly ? [] : await preCallTools(history, userMessage, dispatch);
+  const preResults = webOnly ? [] : await preCallTools(history, userMessage, runBatch);
   signal?.throwIfAborted();
   const stop = () => { onToken('工具调用已取消。'); return '工具调用已取消。'; };
   if (cancelled) return stop();
@@ -1223,10 +1228,30 @@ export async function chatWithAgent(
       signal?.throwIfAborted();
       const stream = webOnly ? createAssistantTextStream(onToken) : undefined;
       let streamed = false;
+      // A tool round may still become an action. Only commit its final answer to history.
+      const preview = routeOverride?.onPreview;
+      let pending = '', lastPreview = '', nextPreviewAt = 0;
+      const onContent = (chunk: string) => {
+        if (stream) {
+          streamed = true;
+          stream.append(chunk);
+          return;
+        }
+        if (!preview || lastPreview.length >= 8000) return;
+        pending += chunk;
+        const now = Date.now();
+        if (now < nextPreviewAt) return;
+        nextPreviewAt = now + 100;
+        const visible = publicPreview(pending);
+        if (visible && visible !== lastPreview) {
+          lastPreview = visible;
+          preview(visible);
+        }
+      };
       const response = await runtime.stream((signal, onActivity) => invokeOpenAICompatibleChat({
         onActivity,
         maxTokens: retryTruncated ? 16384 : undefined,
-        onContent: stream ? chunk => { streamed = true; stream.append(chunk); } : () => {},
+        onContent,
         settings: getOnlineSettings(),
         model: route.model,
         messages: turnContext(messages, route.model, false, OPENAI_COMPATIBLE_TOOLS, retryTruncated ? 16384 : 8192, goal),

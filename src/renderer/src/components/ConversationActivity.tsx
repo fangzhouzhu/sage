@@ -17,6 +17,7 @@ type Props = {
   activity: ReturnType<typeof replyActivity>
   duration?: number
   hasText: boolean
+  request?: Message
   projectMode: boolean
   awaitingApproval?: boolean
   children?: React.ReactNode
@@ -180,7 +181,19 @@ function LayoutPreview({ message, onPreviewFile }: Pick<Props, 'message' | 'onPr
   </details>
 }
 
-function runningStatus({ activity: { model }, hasText }: Props, rows: Row[]) {
+function initialStatus(request: Message, project: boolean) {
+  const text = request.content.slice(0, 500)
+  if (request.documentAttachments?.length || request.ragContextId) return '我会先对照资料，再回答你的问题。'
+  if (request.attachments?.length) return '我会先查看图片，再结合你的要求回答。'
+  if (/慢|卡顿|性能|延迟|提速/.test(text)) return '我会先排查耗时环节，再看怎么提速。'
+  if (/报错|故障|修复|异常|失败|bug/i.test(text)) return '我会先定位出错的原因，再看怎么修复。'
+  if (/对比|比较|区别/.test(text)) return '我会先梳理差异，再说明各自适合的场景。'
+  if (/总结|概括|摘要/.test(text)) return '我会先提取重点，再整理成摘要。'
+  if (/实现|重构|新增|修改|优化/.test(text)) return '我会先梳理需求，再确定改动范围。'
+  return project ? '我会结合项目上下文分析你的问题。' : '我会先梳理问题，再给出回答。'
+}
+
+function runningStatus({ activity: { model }, hasText, request, projectMode }: Props, rows: Row[]) {
   if (model?.phase?.startsWith('连接重试')) return model.phase
   if (model?.finalizing) return '正在整理结果'
   const latest = rows.at(-1)
@@ -195,6 +208,7 @@ function runningStatus({ activity: { model }, hasText }: Props, rows: Row[]) {
   }
   if (hasText) return '正在回复'
   if (model?.phase === '正在准备操作') return model.phase
+  if (!rows.length && request?.role === 'user' && (!model || model.phase === '分析请求')) return initialStatus(request, projectMode)
   if (model) return '正在思考'
   return rows.length ? '正在整理工具结果' : '正在等待模型响应'
 }

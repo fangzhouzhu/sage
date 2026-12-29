@@ -7,6 +7,7 @@ const json = x=>JSON.parse(JSON.stringify(x))
 const SSE = events=>new Response(events.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''),{headers:{'Content-Type':'text/event-stream'}})
 test('only nonempty model deltas renew the ChatGPT stream deadline', async () => {
   let activity = 0
+  const progress = []
   await readPlanStream(SSE([
     {type:'response.created'}, {type:'ping',delta:'keepalive'},
     {type:'response.output_text.delta',delta:''},
@@ -14,7 +15,8 @@ test('only nonempty model deltas renew the ChatGPT stream deadline', async () =>
     {type:'response.function_call_arguments.delta',delta:'{}'},
     {type:'response.output_text.delta',delta:'answer'},
     {type:'response.completed',response:{output:[]}},
-  ]), {onActivity: () => activity++})
+  ]), {onActivity: () => activity++, onProjectProgress: (...event) => progress.push(event)})
+  assert.deepEqual(progress, [[2, ''], [8, 'answer']])
   assert.equal(activity, 3)
 })
 test('ChatGPT Plan uses public Responses input and stateless streaming, retains tool history, omits unsupported parameters',()=>{

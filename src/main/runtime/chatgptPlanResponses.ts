@@ -44,6 +44,7 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
   if(!response.body)throw new Error('ChatGPT 未返回流式响应。');
   const reader=response.body.getReader(), decoder=new TextDecoder();
   let buffer='', content='', completed=false;
+  let argumentLength = 0;
   const calls:CompatibleToolCall[]=[];let metadata:CompatibleResponseMetadata={};
   const handle=(line:string)=>{
     if(!line.startsWith('data:'))return;
@@ -55,8 +56,13 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
     if (typeof event.delta === 'string' && event.delta.length &&
         /^response\.(output_text|refusal|reasoning_text|reasoning_summary_text|function_call_arguments)\.delta$/.test(event.type)) {
       options.onActivity?.();
+      if (event.type === 'response.function_call_arguments.delta') {
+        // Report activity without exposing unfinished tool arguments.
+        argumentLength += event.delta.length;
+        options.onProjectProgress?.(content.length + argumentLength, content);
+      }
     }
-    if((event.type==='response.output_text.delta'||event.type==='response.refusal.delta')&&typeof event.delta==='string'){content+=event.delta; options.onContent?.(event.delta);options.onProjectProgress?.(content.length,content);}
+    if((event.type==='response.output_text.delta'||event.type==='response.refusal.delta')&&typeof event.delta==='string'&&event.delta.length){content+=event.delta; options.onContent?.(event.delta);options.onProjectProgress?.(content.length + argumentLength,content);}
     if(event.type==='response.failed'||event.type==='response.incomplete'||event.type==='error')throw new Error('ChatGPT 生成未完成：'+String(event.response?.error?.code??event.code??event.type));
     if(event.type==='response.completed'){
       const result=event.response;

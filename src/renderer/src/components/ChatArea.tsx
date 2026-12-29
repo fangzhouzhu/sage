@@ -312,6 +312,7 @@ const ChatArea: React.FC<Props> = ({
                         }}>
                         <MessageBubble
                           message={recovery?.id === msg.id ? { ...msg, checkpoint: recovery.action } : msg}
+                          request={msg.isStreaming ? messages[start + offset - 1] : undefined}
                           projectMode={projectMode}
                           awaitingApproval={awaitingApproval}
                           isLoading={isLoading}

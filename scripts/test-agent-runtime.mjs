@@ -64,6 +64,53 @@ test('provider schemas reflect runtime validation', () => {
 })
 
 const noop = () => {}
+
+test('independent page reads overlap in pairs only when approvals allow it and publish in order', async () => {
+  const { orderedTools } = load('src/main/runtime/parallelTools.ts')
+  const calls = ['a','b','c'].map(id => ({id, function:{name:'fetch_url', arguments:id}}))
+  for (const allowed of [true,false]) {
+    let active = 0, peak = 0
+    const results = []
+    await orderedTools(calls, undefined, async ({id}) => {
+      peak = Math.max(peak, ++active)
+      if (id === 'a') await new Promise(resolve => setImmediate(resolve))
+      active--
+      return id
+    }, (_, value) => results.push(value), () => false, () => allowed)
+    assert.equal(peak, allowed ? 2 : 1)
+    assert.deepEqual(results, ['a','b','c'])
+  }
+})
+
+test('online agent previews public text before completion without committing tool introductions', async () => {
+  const previews = [], tokens = []
+  let round = 0
+  const model = async ({ onContent }) => {
+    if (!round++) {
+      onContent('<think>private</think>先检查文件。<tool_call>private')
+      assert.deepEqual(previews, ['先检查文件。'])
+      return { content: '先检查文件。', toolCalls: [call('first')] }
+    }
+    onContent('已完成')
+    assert.deepEqual(previews, ['先检查文件。', '已完成'])
+    assert.deepEqual(tokens, [])
+    return { content: '已完成。', toolCalls: [] }
+  }
+  const local = createTsLoader({
+    electron: { app: { getPath: () => os.tmpdir(), isPackaged: true } },
+    './tools': { allTools: [{ name: 'write_file' }] }, './rag': {},
+    './tools/policy': { summarizeToolPolicies: () => '' },
+    './runtime/trace': { recordTrace: noop },
+    './runtime/logger': { writeAppLog: noop },
+    './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: model },
+    './runtime/ToolExecutor': { executeTool: async () => ({ result: 'ok' }) },
+  })
+  const agent = local('src/main/agent.ts')
+  agent.applyModelSettings({ agentProvider: 'openai-compatible' })
+  await agent.chatWithAgent([], '执行下一步', text => tokens.push(text), noop, noop, undefined, null, undefined,
+    { onPreview: text => previews.push(text) })
+  assert.deepEqual(tokens, ['已完成。'])
+})
 test('finished SSE with a truncated argument object cannot reach a tool', async () => {
   const fragment = { index: 0, id: 'cut', function: { name: 'write_file', arguments: '{"content":"part' } }
   const frame = { choices: [{ delta: { tool_calls: [fragment] }, finish_reason: 'tool_calls' }] }

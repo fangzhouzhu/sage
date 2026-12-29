@@ -76,7 +76,7 @@ export function replyActivity(message: Message, answer: string) {
   const items: ActivityItem[] = []
   let model: ModelProgress | undefined
   let modelResult: string | undefined
-  let draft = ''
+  let draft = message.isStreaming && !answer ? publicNote(message.agentPreview) : ''
   let previousNote = ''
   for (const [index, run] of calls.entries()) {
     if (run.toolName === 'project_model_progress') continue

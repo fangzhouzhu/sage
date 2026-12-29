@@ -161,7 +161,7 @@ async function verify(url, output) {
     assert.equal(await js('!!' + draftQuote), false)
     assert.equal(await js(sentQuote + '.textContent'), '介绍项目')
     assert.equal(await js('document.querySelector("[aria-label=侧边聊天消息] [data-chat-text]").textContent'), '请举例')
-    await js("emit('Token',{conversationId:'main',token:'干扰'});emit('Token',{conversationId:sent[0].id,token:'示例回答'});emit('Done',{conversationId:sent[0].id})")
+    await js("emit('Token',{conversationId:'main',token:'干扰'});for(const token of '示例回答') emit('Token',{conversationId:sent[0].id,token});emit('Done',{conversationId:sent[0].id})")
     await wait()
     await select('[aria-label=侧边聊天消息] .markdown-body p')
     await js(menu + '.lastElementChild.click()')

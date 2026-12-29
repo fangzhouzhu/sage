@@ -6,7 +6,8 @@ export function finishReply(conversation: Conversation, replyId: string, update:
   const index = conversation.messages.findIndex(message => message.id === replyId && message.isStreaming)
   if (index < 0) return
   const messages = conversation.messages.slice()
-  messages[index] = { ...messages[index], ...update, isStreaming: false }
+  const { agentPreview, ...reply } = messages[index]
+  messages[index] = { ...reply, ...update, isStreaming: false }
   return { ...conversation, messages, updatedAt: Date.now() }
 }
 

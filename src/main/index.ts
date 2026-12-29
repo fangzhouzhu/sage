@@ -1081,6 +1081,9 @@ ipcMain.handle(
         ...(isFirstToken ? { isFirstToken: true, elapsedMs } : {}),
       });
     };
+    const onPreview = (input: string) => sendForRun('chat:tool-call', {
+      conversationId: requestConversationId, toolName: 'agent_preview', input,
+    });
     const emitToolCall = (toolName: string, input: unknown) => {
       if (toolName === 'project_model_round') audit.round();
       if (toolName === 'project_layout_preview' || toolName === 'project_model_progress' || toolName === 'project_model_round' || toolName === 'model_retry' || toolName === 'model_without_tools') {
@@ -1508,7 +1511,7 @@ ipcMain.handle(
             signal,
             matchedSkill?.skill,
             requestToolApproval,
-            undefined,
+            { onPreview },
             activeAttachments,
           );
           return;
@@ -1821,7 +1824,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               requestToolApproval,
-              undefined,
+              { onPreview },
               activeAttachments,
             );
           } else {
@@ -1857,7 +1860,7 @@ ${context}
               signal,
               matchedSkill?.skill,
               undefined,
-              undefined,
+              { onPreview },
               activeAttachments,
             );
           } else {
@@ -1892,7 +1895,7 @@ ${context}
           signal,
           matchedSkill?.skill,
           requestToolApproval,
-          { session:requestConversationId ?? undefined },
+          { session: requestConversationId ?? undefined, onPreview },
           activeAttachments,
         );
       } else {

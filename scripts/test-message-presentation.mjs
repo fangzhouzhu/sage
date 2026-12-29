@@ -4,6 +4,18 @@ import { createTsLoader } from './lib/load-typescript.mjs'
 
 const { replyDuration, elapsedLabel, pairToolRuns, cleanScene, toolRunState, toolTarget, readResultContent } = createTsLoader()('src/renderer/src/messagePresentation.ts')
 
+test('a temporary preview disappears on tool start, final text or stop and is never saved', () => {
+  const load = createTsLoader()
+  const { recordToolCall, toStoredMessage } = load('src/renderer/src/types/conversation.ts')
+  const { replyActivity } = load('src/renderer/src/messagePresentation.ts')
+  const message = recordToolCall({isStreaming:true, content:''}, 'agent_preview', '先检查文件。')
+  assert.equal(replyActivity(message, '').draft, '先检查文件。')
+  assert.equal(replyActivity(message, '正文').draft, '')
+  assert.equal(replyActivity({...message, isStreaming:false}, '').draft, '')
+  assert.equal(replyActivity(recordToolCall(message, 'read_file', {}), '').draft, '')
+  assert.equal(JSON.stringify(toStoredMessage(message)).includes('先检查文件'), false)
+})
+
 test('public introductions survive round completion and commands without duplicating an answer', () => {
   const { replyActivity } = createTsLoader()('src/renderer/src/messagePresentation.ts')
   const model = preview => ({ toolName: 'project_model_round', input: { preview } })

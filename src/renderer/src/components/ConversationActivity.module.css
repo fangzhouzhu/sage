@@ -28,6 +28,8 @@
   text-overflow: ellipsis;
 }
 
+.heading > .status:only-child, div.heading > .status { white-space: normal; overflow-wrap: anywhere; }
+
 .activity > summary { cursor: pointer; }
 .activity > summary:is(:hover, :focus-visible) { color: var(--ui-color-accent); }
 .activity[open] > summary > .toggle { transform: rotate(90deg); }

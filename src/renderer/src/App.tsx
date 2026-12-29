@@ -524,8 +524,7 @@ const App: React.FC = () => {
   const [taskJump, setTaskJump] = useState(0)
   const ragFilesRef = useRef<RagFileMeta[]>([])
   const streamingMsgIdRef = useRef<Record<string, string | null>>({})
-  const tokenQueueRef = useRef<Record<string, string>>({})
-  const typingTimerRef = useRef<Record<string, ReturnType<typeof setInterval> | null>>({})
+  const tokenFrames = useRef(new Map<string, { frame: number; text: string }>())
   const skillFormRef = useRef<HTMLFormElement | null>(null)
 
   const refreshModelConfig = useCallback(async (group = 'all', failedOnly = false) => {
@@ -1328,24 +1327,31 @@ const App: React.FC = () => {
     )
   }, [])
 
-  const enqueueToken = useCallback(
-    (convId: string, msgId: string, token: string) => {
-      if (!token) return
-      appendToStreamingMessage(convId, msgId, token)
-    },
-    [appendToStreamingMessage]
-  )
-
-  const flushAllQueuedTokens = useCallback((_convId: string, _msgId: string) => {}, [])
-
   const resetTokenBuffer = useCallback((convId: string) => {
-    tokenQueueRef.current[convId] = ''
-    const timer = typingTimerRef.current[convId]
-    if (timer) {
-      clearInterval(timer)
-      typingTimerRef.current[convId] = null
-    }
+    const pending = tokenFrames.current.get(convId)
+    if (pending) cancelAnimationFrame(pending.frame)
+    tokenFrames.current.delete(convId)
   }, [])
+
+  const flushAllQueuedTokens = useCallback((convId: string, msgId: string) => {
+    const pending = tokenFrames.current.get(convId)
+    if (!pending) return
+    resetTokenBuffer(convId)
+    appendToStreamingMessage(convId, msgId, pending.text)
+  }, [appendToStreamingMessage, resetTokenBuffer])
+
+  const enqueueToken = useCallback((convId: string, msgId: string, token: string) => {
+    if (!token) return
+    const pending = tokenFrames.current.get(convId)
+    if (pending) {
+      pending.text += token
+      return
+    }
+    // Show the leading chunk immediately and coalesce bursts until the next paint.
+    appendToStreamingMessage(convId, msgId, token)
+    const frame = requestAnimationFrame(() => flushAllQueuedTokens(convId, msgId))
+    tokenFrames.current.set(convId, { frame, text: '' })
+  }, [appendToStreamingMessage, flushAllQueuedTokens])
 
   // 中断请求
   const handleAbort = useCallback(() => {
@@ -1547,6 +1553,7 @@ const App: React.FC = () => {
       const removeDone = window.electronAPI.onDone(({ conversationId, status, checkpoint }) => {
         if (conversationId !== convId) return
         finalize({ isStopped: status === 'aborted', checkpoint })
+        if (refreshTitle && status === 'done') void summarizeTitle(convId, editedUserMsg)
       })
 
       const removeError = window.electronAPI.onError(event =>
@@ -1583,7 +1590,6 @@ const App: React.FC = () => {
           editedUserMsg.attachments ?? [],
           buildKnowledgeOptions(activeAgent ?? null),
         ).catch(failSend)
-        if (refreshTitle) void summarizeTitle(convId, editedUserMsg)
       } catch (error) {
         failSend(error)
         return false
@@ -2089,6 +2095,7 @@ const App: React.FC = () => {
 
       const removeDone = window.electronAPI.onDone(({ conversationId, status, checkpoint }) => {
         if (conversationId !== convId) return
+        if (isFirstMsg && status === 'done') void summarizeTitle(convId, userMsg)
         if (!sideTarget && shouldReleaseDocuments(status, checkpoint, keepDocuments, documentAttachments, ragFilesRef.current)) resetAttachments()
         finalize({ isStopped: status === 'aborted', checkpoint })
       })
@@ -2132,7 +2139,6 @@ const App: React.FC = () => {
           undefined,
           skillId,
         )
-        if (isFirstMsg) void summarizeTitle(convId, userMsg)
         await reply
       } catch (error) {
         finalize({

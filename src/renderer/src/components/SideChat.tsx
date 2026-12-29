@@ -70,7 +70,7 @@ export default function SideChat({ session, conversation, busy, composer, onQuot
       </div>}
       <UIHost.Provider value={null}>
         <DraftAction.Provider value={null}>
-          {messages?.map(message => <MessageBubble key={message.id} readOnly message={message}
+          {messages?.map((message, index) => <MessageBubble request={message.isStreaming ? messages[index - 1] : undefined} key={message.id} readOnly message={message}
             projectMode={Boolean(conversation?.projectId)} isLoading={busy} isLast={message === last}
             onStreamLayout={scroll} onCopy={() => {}} onEdit={() => {}} onRegenerate={() => {}} />)}
         </DraftAction.Provider>

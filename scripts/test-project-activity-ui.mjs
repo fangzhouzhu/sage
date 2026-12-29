@@ -194,6 +194,12 @@ function Fixture() {
   const [, setRevision] = useState(0)
   window.setMode = setMode
   window.tick = () => setRevision(value => value + 1)
+  if (mode.startsWith('feedback-')) {
+    const request = {role:'user',content:'提问速度特别慢，帮我优化一下'}
+    const reply = {id:'feedback',role:'assistant',content:'',isStreaming:true}
+    return <main style={{width:310}}><MessageBubble isLast request={request} message={mode === 'feedback-start'
+      ? reply : recordToolCall(reply,'agent_preview','我会先核对请求日志。')} /></main>
+  }
   if (mode === 'blocked-ui') return <MessageBubble isLast message={{id:'blocked', role:'assistant',
     content:'root = Stack([Button("不应执行", @OpenUrl("https://example.invalid"))])'}} />
   if (mode.startsWith('openui')) return <OpenUIExample mode={mode} />
@@ -479,6 +485,16 @@ app.whenReady().then(async () => {
     assert.equal(await visible('进行中'), true)
     assert.equal(await visible('已创建'), false)
     assert.equal(await visible('用时'), false)
+    for (const theme of ['light', 'dark']) {
+      win.setContentSize(1000,600)
+      await js('document.documentElement.dataset.theme=' + JSON.stringify(theme))
+      await mode('feedback-start')
+      assert.equal(await visible('我会先排查耗时环节'), true)
+      assert.equal(await js('document.querySelector("[role=status]").scrollWidth <= document.querySelector("[role=status]").clientWidth'), true)
+      await mode('feedback-preview')
+      assert.equal(await visible('我会先排查耗时环节'), false)
+      assert.equal(await visible('我会先核对请求日志。'), true)
+    }
     await mode('chat-live')
     await js('document.querySelector("details[aria-label=回答过程]:not([open]) > summary")?.click()')
     await paint()

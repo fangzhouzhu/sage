@@ -36,6 +36,7 @@ export interface Message {
   answerView?: import('../../../shared/answerView').AnswerView;
   openUIState?: Record<string, Record<string, unknown>>;
   // Live UI only. Excluded from stored messages and retry context.
+  agentPreview?: string;
   layoutPreview?: { index: number; images: { path: string; src: string }[] };
   modelInfo?: MessageModelInfo;
   ragContextId?: string;
@@ -128,6 +129,8 @@ export function canSummarizeTitle(conv: Conversation, prompt: Message) {
 }
 
 export function recordToolCall(message: Message, toolName: string, input: unknown): Message {
+  if (toolName === 'agent_preview') return typeof input === 'string' ? { ...message, agentPreview: input } : message
+  if (message.agentPreview) message = { ...message, agentPreview: undefined }
   const calls = message.toolCalls ?? []
   if (toolName === 'project_layout_preview') {
     const last = calls.at(-1)
