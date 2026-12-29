@@ -137,14 +137,22 @@ test('aborting during retry wait prevents another request', async () => {
 });
 test('web extraction strips scripts before tags and search results remain topic-neutral', async () => {
   const html = '<body><nav>navigation</nav><main><h1>政策原文</h1><script>var secretNoise = 1; function broken(){}</script><style>.noise{color:red}</style><p>适用条件及有效期，完整政策正文。</p></main></body>';
-  const { fetchUrlTool, filterRelevantSearchResults } = createTsLoader({ '../runtime/toolContext': { fetchWithToolSignal: async () => new Response(html) } })('src/main/tools/webTools.ts');
+  const rss = '<rss><channel>' +
+    '<item><title>哔哩哔哩</title><link>https://www.bilibili.com/</link><description>动漫视频</description></item>' +
+    '<item><title>2026 年节假日安排</title><link>https://example.org/calendar</link><description>中国国务院官方发布</description></item>' +
+    '<item><title>新款手机亮相</title><link>https://example.org/device</link></item>' +
+    '<item><title>合同法规原文</title><link>https://www.gov.cn/law</link></item></channel></rss>';
+  const { fetchUrlTool, webSearchTool } = createTsLoader({}, {
+    fetch: async url => new Response(new URL(url).hostname === 'www.bing.com' ? rss : html),
+  })('src/main/tools/webTools.ts');
   const result = await fetchUrlTool.invoke({ url: 'https://example.org/policy' });
   assert.match(result, /政策原文/); assert.doesNotMatch(result, /secretNoise|broken|color:red|navigation/);
-  assert.throws(() => filterRelevantSearchResults('搜索关键词: 新能源汽车政策\n\n1. 哔哩哔哩\nhttps://www.bilibili.com/\n动漫视频', '新能源汽车政策'), /不符/);
-  const mixed = filterRelevantSearchResults('搜索关键词: 中国手机\n\n1. 2026 年节假日安排\nhttps://example.org/calendar\n中国国务院官方发布\n\n2. 新款手机亮相\nhttps://example.org/device', '2026年3月-2026年6月 中国 手机厂商 发布 新手机');
+  const search = query => webSearchTool.invoke({ query });
+  assert.match(await search('新能源汽车政策'), /^联网搜索失败.*搜索条件/);
+  const mixed = await search('2026年3月-2026年6月 中国 手机厂商 发布 新手机');
   assert.match(mixed, /example\.org\/device/);
   assert.doesNotMatch(mixed, /calendar/);
-  assert.match(filterRelevantSearchResults('搜索关键词: 合同法规\n\n1. 合同法规原文\nhttps://www.gov.cn/law', '合同法规'), /gov.cn/);
+  assert.match(await search('合同法规'), /gov.cn/);
   const { resolveTaskStrategy, collectTaskEvidence } = load('src/main/runtime/taskStrategy.ts');
   assert.equal(collectTaskEvidence('网页标题: 文件发布\n链接: https://example.org/index.html\n正文:\n' + '目录条目与导航'.repeat(30), resolveTaskStrategy('法律研究')), null);
   assert.equal(collectTaskEvidence('网页标题: 检索结果\n链接: https://sousuo.www.gov.cn/search-gov/data?q=test\n正文:\n' + '检索记录'.repeat(30), resolveTaskStrategy('法律研究')), null);

@@ -188,7 +188,7 @@ export const toolSchemas = {
       .describe("幻灯片数组，每个元素代表一张幻灯片"),
   }),
   web_search: z.object({
-    query: z.string().describe("搜索关键词"),
+    query: z.string().describe("简短的公开关键词，每次聚焦一个主题。可用 site: 限定来源。日期范围需读取原文核实。"),
     maxResults: z
       .number()
       .int()

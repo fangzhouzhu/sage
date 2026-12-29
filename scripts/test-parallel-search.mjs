@@ -92,11 +92,11 @@ test('a slow primary loses to a valid fallback and irrelevant domains cannot win
   const start = performance.now()
   let cancelled = false
   const result = await search(async (url, {signal}) => {
-    if (url.includes('duckduckgo')) {
+    if (new URL(url).hostname === 'www.so.com') {
       try { await wait(5000, undefined, { signal }) } finally { cancelled = signal.aborted }
     }
-    return new Response('<item><title>Agent noise</title><link>https://other.example.org.bad/item</link></item>' +
-      '<item><title>Agent update</title><link>https://news.example.org/post</link></item>')
+    return new Response('<rss><channel><item><title>Agent noise</title><link>https://other.example.org.bad/item</link></item>' +
+      '<item><title>Agent update</title><link>https://news.example.org/post</link></item></channel></rss>')
   })
   await wait(0)
   assert.match(result, /Agent update/)
@@ -107,7 +107,7 @@ test('a slow primary loses to a valid fallback and irrelevant domains cannot win
 
 test('failed providers retain diagnostics and cancellation prevents fallback', async () => {
   const result = await search(async () => new Response('', { status: 503 }))
-  assert.match(result, /联网搜索失败.*DuckDuckGo HTTP 503.*Bing HTTP 503/)
+  assert.match(result, /联网搜索失败.*360 搜索 HTTP 503.*Bing HTTP 503/)
   const controller = new AbortController()
   let starts = 0
   const pending = search(async (_url, {signal}) => {

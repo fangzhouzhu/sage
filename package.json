@@ -33,7 +33,7 @@
     "test:project-activity-ui": "node scripts/test-project-activity-ui.mjs",
     "test:changes": "node --test scripts/test-code-changes.mjs",
     "test:messages": "node --test scripts/test-message-presentation.mjs scripts/test-model-network.mjs",
-    "test:search": "node --test scripts/test-chat-search.mjs scripts/test-parallel-search.mjs",
+    "test:search": "node --test scripts/test-chat-search.mjs scripts/test-parallel-search.mjs scripts/test-web-search.mjs",
     "test:image-routing": "node --test scripts/test-image-routing.mjs",
     "test:workbench": "node --test scripts/test-workbench.mjs scripts/test-mcp.mjs scripts/test-automation.mjs && node scripts/test-workbench-ui.mjs",
     "test:navigation-ui": "node scripts/test-navigation-ui.mjs && node scripts/test-composer-ui.mjs && node scripts/test-side-chat-ui.mjs",
