@@ -1,3 +1,4 @@
+import { parseScheduleRequest } from '../scheduleRequest'
 import { ChatQuotes, withQuotes } from './ChatQuotes'
 import { FormTextarea } from './FormField'
 import type { ConversationModel } from '../../../shared/conversationModel'
@@ -93,6 +94,8 @@ interface Props {
 
   welcome?: boolean
   projectMode?: boolean
+  onBackgroundTask?: () => void
+  onSchedule?: (text: string, plan: import('../../../shared/automation').Plan, side: boolean) => Promise<boolean>
   onSend: (
     message: string,
     attachments: ImageAttachment[],
@@ -244,7 +247,7 @@ const InputBar: React.FC<Props> = ({
   sideChat = false,
   welcome = false,
   projectMode = false,
-  onSend,
+  onSend, onSchedule, onBackgroundTask,
   onAbort,
   isLoading,
   isRagProcessing,
@@ -420,11 +423,31 @@ const InputBar: React.FC<Props> = ({
 
   const projectRoot = projects.find(item => item.id === selectedProjectId)?.root
   const access = useFolderAccess(projectRoot)
+  const scheduling = useRef(false)
   const handleSend = async () => {
     const skillPrefix = selectedSkills.map((skill) => `#${skill.name}`).join(' ')
     const message = withQuotes(quotes, [skillPrefix, input.trim()].filter(Boolean).join(' '))
     if ((!message && imageAttachments.length === 0) || isBusy) return
 
+    if (scheduling.current) return
+    if (onSchedule && !quotes.length && !selectedSkills.length && !imageAttachments.length && !ragFiles.length) {
+      const plan = parseScheduleRequest(message)
+      if (plan) {
+        scheduling.current = true
+        setImageError('')
+        try {
+          if (await onSchedule(message, plan, sideChat)) {
+            updateDraft(current => current.input === input ? { ...current, input: '' } : current)
+          }
+        } catch (error) {
+          setImageError(error instanceof Error ? error.message : '无法创建定时计划，请重试。')
+        } finally {
+          scheduling.current = false
+          textareaRef.current?.focus()
+        }
+        return
+      }
+    }
     if (projectRoot && (access.busy || (!access.current?.approvalMode && !await access.ensure()))) return
     setImageError('')
     updateDraft({ input: '', imageAttachments: [], selectedSkills: [] })
@@ -591,7 +614,14 @@ const InputBar: React.FC<Props> = ({
       </h1>}
       <div className={styles.inner}>
         {isAddMenuOpen && (
-          <div ref={addMenuRef} id={addMenuId} className={styles.addMenu} role="menu" aria-label="添加">
+          <div ref={addMenuRef} id={addMenuId} className={styles.addMenu} role="menu" aria-label="添加"
+            onKeyDown={event => {
+              if (!['ArrowDown', 'ArrowUp'].includes(event.key)) return
+              event.preventDefault()
+              const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:enabled'))
+              const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+              buttons[(index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length]?.focus()
+            }}>
             <div className={styles.addMenuHeading}>添加</div>
             <button
               type="button"
@@ -607,6 +637,16 @@ const InputBar: React.FC<Props> = ({
               <AppIcon name="attach" size={17} />
               <span>文件和文件夹</span>
             </button>
+            {onBackgroundTask && !quotes.length && !selectedSkills.length && !imageAttachments.length && !ragFiles.length &&
+              <button type="button" role="menuitem" className={styles.addMenuItem} disabled={isBusy}
+                onClick={() => {
+                  setIsAddMenuOpen(false)
+                  addButtonRef.current?.focus()
+                  onBackgroundTask()
+                }}>
+                <AppIcon name="tasks" size={17} />
+                <span>新建后台任务</span>
+              </button>}
           </div>
         )}
         {(isRagProcessing || ragFiles.length > 0) && (
@@ -802,8 +842,8 @@ const InputBar: React.FC<Props> = ({
                   }
                 }}
                 disabled={isBusy}
-                title={sideChat ? '添加图片' : '添加文件和文件夹'}
-                aria-label={sideChat ? '添加图片' : '添加文件和文件夹'}
+                title={sideChat ? '添加图片' : onBackgroundTask ? '添加文件或新建后台任务' : '添加文件和文件夹'}
+                aria-label={sideChat ? '添加图片' : onBackgroundTask ? '添加文件或新建后台任务' : '添加文件和文件夹'}
                 aria-haspopup={sideChat ? undefined : 'menu'}
                 aria-expanded={sideChat ? undefined : isAddMenuOpen}
                 aria-controls={isAddMenuOpen ? addMenuId : undefined}

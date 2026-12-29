@@ -15,7 +15,7 @@ const task = { id: 'fixture', title: '整理公开政策资料，生成一份有
 fs.writeFileSync(html, `<html lang="zh-CN"><meta charset="UTF-8"><div id="root"></div><script type="module" src="/scripts/${path.basename(fixture)}"></script></html>`);
 fs.writeFileSync(fixture, `
   import './check-primary-buttons.mjs';
-  import React from 'react'; import {createRoot} from 'react-dom/client'; import {useApprovals} from '../src/renderer/src/components/ApprovalInbox'; import TaskPanel from './..//src/renderer/src/components/TaskPanel'; import Dialog from './..//src/renderer/src/components/AppDialogProvider'; import './..//src/renderer/src/styles/global.css';
+  import {TaskControls,TaskChat,TaskEditor} from '../src/renderer/src/components/TaskControls'; import React from 'react'; import {createRoot} from 'react-dom/client'; import {useApprovals} from '../src/renderer/src/components/ApprovalInbox'; import TaskPanel from './..//src/renderer/src/components/TaskPanel'; import Dialog from './..//src/renderer/src/components/AppDialogProvider'; import './..//src/renderer/src/styles/global.css';
 const task=${JSON.stringify(task)};
 const completed={...task,id:'done',status:'completed',title:'整理最近三个月各家手机厂商发布的新手机、主要参数和图片，并生成演示文稿',outputFiles:['report.pdf'],evidenceIssues:[],evidence:[]};
 let updateTask;
@@ -65,21 +65,31 @@ window.electronAPI.respondToolApproval=async(...args)=>{
   window.answers.push(args)
 };
 window.waitForApproval=()=>updateTask({...completed,status:'waiting_for_approval'});
-function Fixture(){const approvals=useApprovals(null);return <TaskPanel source={{modelConfig:{agent:{provider:'ollama',model:'local-test'},onlineProfiles:[{id:'cloud',name:'测试服务',provider:'OpenAI',models:['test-model'],baseUrl:''}]},localModels:['local-test']}} approvals={approvals}/>}
+function Fixture(){
+  const approvals=useApprovals(null)
+  const [selected,setSelected]=React.useState(task)
+  const [create,setCreate]=React.useState(false)
+  const [plans,setPlans]=React.useState(false)
+  const source={modelConfig:{agent:{provider:'ollama',model:'local-test'},onlineProfiles:[{id:'cloud',name:'测试服务',provider:'OpenAI',models:['test-model'],baseUrl:''}]},localModels:['local-test']}
+  updateTask=setSelected
+  if(plans)return <TaskPanel source={source} />
+  return <TaskChat.Provider value={{source,approvals,remove:async()=>true}}>
+    <main style={{width:'100%'}}>
+      <button onClick={()=>setPlans(true)}>定时任务</button>
+      <button id="create" onClick={()=>setCreate(true)}>新建后台任务</button>
+      {create && <TaskEditor initial={{goal:'生成一份报告'}} start={async goal=>{window.created=goal}}
+        source={source} close={()=>setCreate(false)} />}
+      <TaskControls task={selected} />
+    </main>
+  </TaskChat.Provider>
+}
 document.body.style.margin='0';document.body.style.height='100vh';document.getElementById('root').style.cssText='height:100vh;display:flex;'; createRoot(document.getElementById('root')).render(<Dialog><Fixture/></Dialog>);`);
 const server = await createServer({ configFile: false, root, plugins: [react()], server: { host: '127.0.0.1', port: 0 }, logLevel: 'error' });
 try {
   await server.listen();
   const url = `http://127.0.0.1:${server.httpServer.address().port}/${path.basename(html)}`;
-  fs.writeFileSync(electronFile, `const {app,BrowserWindow}=require('electron'); const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');app.disableHardwareAcceleration();app.setPath('userData',path.join(${JSON.stringify(output)},'profile'));app.whenReady().then(async()=>{const win=new BrowserWindow({show:false,width:1120,height:840,webPreferences:{sandbox:true,backgroundThrottling:false}});const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3)errors.push(message)});try{await win.loadURL(${JSON.stringify(url)});for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript('Boolean(document.querySelector("nav"))'))break;await new Promise(r=>setTimeout(r,50));}const click=async text=>{await win.webContents.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(text)+')?.click()');await new Promise(r=>setTimeout(r,80));};assert.ok(await win.webContents.executeJavaScript('!!document.querySelector("button[aria-label=从断点继续] svg")'));assert.equal(await win.webContents.executeJavaScript('Boolean(document.querySelector("textarea"))'),false);fs.writeFileSync(path.join(${JSON.stringify(output)},'overview.png'),(await win.webContents.capturePage()).toPNG());await click('执行记录');await win.webContents.capturePage();await new Promise(r=>setTimeout(r,100));assert.ok(await win.webContents.executeJavaScript('Boolean(document.querySelector("details svg"))'));fs.writeFileSync(path.join(${JSON.stringify(output)},'activity.png'),(await win.webContents.capturePage()).toPNG());await click('草稿与成果');assert.ok(await win.webContents.executeJavaScript('document.body.textContent.includes("尚未完成验收")'));await win.webContents.executeJavaScript('document.querySelector("main details summary").click()');assert.ok(await win.webContents.executeJavaScript('document.body.textContent.includes("政策原文与适用说明")'));
-  assert.ok(await win.webContents.executeJavaScript('document.body.textContent.includes("执行 0/4")'));
-  await click('已完成');
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector("main").innerText.includes("report.pdf")'));
-  await win.webContents.executeJavaScript('document.querySelector("main [aria-label=生成文件] button").click()');
-  assert.equal(await win.webContents.executeJavaScript('window.openedFile'),'report.pdf');
-  await click('任务详情');
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector("main").innerText.includes("任务目标")'));
-  await click('任务结果');
+  fs.writeFileSync(electronFile, `const {app,BrowserWindow}=require('electron'); const fs=require('node:fs');const path=require('node:path');const assert=require('node:assert/strict');app.disableHardwareAcceleration();app.setPath('userData',path.join(${JSON.stringify(output)},'profile'));app.whenReady().then(async()=>{const win=new BrowserWindow({show:false,width:1120,height:840,webPreferences:{sandbox:true,backgroundThrottling:false}});const errors=[];win.webContents.on('console-message',(_e,level,message)=>{if(level>=3)errors.push(message)});try{await win.loadURL(${JSON.stringify(url)});for(let i=0;i<100;i++){if(await win.webContents.executeJavaScript('Boolean(document.querySelector("#create"))'))break;await new Promise(r=>setTimeout(r,50));}const click=async text=>{await win.webContents.executeJavaScript('Array.from(document.querySelectorAll("button")).find(b=>b.textContent.trim()==='+JSON.stringify(text)+')?.click()');await new Promise(r=>setTimeout(r,80));};assert.ok(await win.webContents.executeJavaScript('!!document.querySelector("button[aria-label=从断点继续] svg")'));assert.equal(await win.webContents.executeJavaScript('Boolean(document.querySelector("textarea"))'),false);fs.writeFileSync(path.join(${JSON.stringify(output)},'overview.png'),(await win.webContents.capturePage()).toPNG());await click('执行记录');await win.webContents.capturePage();await new Promise(r=>setTimeout(r,100));assert.ok(await win.webContents.executeJavaScript('Boolean(document.querySelector("details svg"))'));fs.writeFileSync(path.join(${JSON.stringify(output)},'activity.png'),(await win.webContents.capturePage()).toPNG());await click('任务详情');
+  assert.ok(await win.webContents.executeJavaScript('document.body.textContent.includes("政策原文与适用说明")'));
   const js=async code=>{
     try{return await win.webContents.executeJavaScript(code)}
     catch(error){throw new Error('Renderer check failed: '+code,{cause:error})}
@@ -93,95 +103,19 @@ try {
     }
     throw new Error('Task viewport did not resize to '+width+'x'+height);
   };
-  const rowBadge = 'button[aria-current] > [data-state]';
-  const badgeColor = selector => js('getComputedStyle(document.querySelector('+JSON.stringify(selector)+')).backgroundColor');
-  const completedColor = await badgeColor(rowBadge);
-  assert.ok(await js('document.querySelector("button[aria-current] > [aria-label=普通任务]") !== null'));
-  await js('window.limited()'); await settle();
-  assert.ok(await js('document.querySelector("button[aria-current] > [aria-label=定时任务]") !== null'));
-  assert.notEqual(await badgeColor(rowBadge),completedColor);
-  assert.equal(await badgeColor(rowBadge),await badgeColor('main header [data-state=partial]'));
-  assert.ok(await js('document.querySelector("main header").innerText.includes("部分完成")'));
-  assert.equal(await js('document.querySelector("main header").innerText.includes("有限交付")'),false);
-  assert.equal(await js('document.querySelector("main header").innerText.includes("已完成")'),false);
-  assert.ok(await js('document.querySelector("main").innerText.includes("尚未通过")'));
-  await js('window.showSlides()'); await settle();
-  assert.ok(await js('document.querySelector("button[aria-current] > [aria-label=演示文稿任务]") !== null'));
-  assert.equal(await js('document.querySelectorAll("[aria-label=演示文稿] button svg").length'),3);
-  await win.webContents.capturePage();
-  await settle();
-  fs.writeFileSync(path.join(${JSON.stringify(output)},'slides.png'),(await win.webContents.capturePage()).toPNG());
-  await js('window.literal()'); await settle();
-  assert.equal(await js('document.querySelector("[aria-label=任务正文]").innerText'),'示例\\nTASK_MODE:research');
-  await js('window.finishRerun()'); await settle();
-  await resize(1500, 600);
-  assert.ok(await js('document.querySelector("[aria-label=任务正文]").clientWidth >= 850'));
-  assert.ok(await js('document.querySelector("aside button[aria-current=true] strong").clientHeight > 28'));
-  const headerButton='main header button[aria-label=重新执行]';
-  const selector=JSON.stringify(headerButton);
-  assert.equal(await js('document.querySelector('+selector+').textContent.trim()'),'重新执行');
-  assert.equal(await js('Array.from(document.querySelectorAll("main button")).filter(button=>button.getAttribute("aria-label")==="重新执行").length'),1);
-  for(const theme of ['light','dark']){
-    await js('document.documentElement.dataset.theme='+JSON.stringify(theme));
-    for(const width of [1000,500]){
-      await resize(width,600);
-      if (theme === 'dark') {
-        await win.webContents.capturePage();
-        await js('Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{}))).then(()=>true)');
-        const surfaces = await js('(()=>{const list=document.querySelector("aside");return [list.parentElement,list,document.querySelector('+JSON.stringify(rowBadge)+').parentElement].map(el=>getComputedStyle(el).backgroundColor)})()');
-        assert.equal(new Set(surfaces).size, 3, 'Distinct detail, list and current task backgrounds');
-        fs.writeFileSync(path.join(${JSON.stringify(output)},'tasks-dark-'+width+'.png'),(await win.webContents.capturePage()).toPNG());
-      }
-      assert.deepEqual(await js('window.primaryButtonIssues("新建", "重新执行")'), []);
-      const viewport=await js('(()=>{const button=document.querySelector('+selector+');const rect=button.getBoundingClientRect();return [innerWidth,innerHeight,rect.width>0 && rect.left>=0 && rect.right<=innerWidth && rect.top>=0 && rect.bottom<=innerHeight && button===document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2)?.closest("button")];})()');
-      assert.deepEqual(viewport,[width,600,true],theme+' theme rerun button is visible');
-      const badge = await js('(()=>{const el=document.querySelector('+JSON.stringify(rowBadge)+');return [el.textContent,el.offsetHeight>=22,el.scrollWidth<=el.clientWidth,el.getBoundingClientRect().right<=el.parentElement.querySelector("time").getBoundingClientRect().left]})()');
-      assert.deepEqual(badge,['已完成',true,true,true],theme+' task badge at '+width);
-    }
-  }
-  fs.writeFileSync(path.join(${JSON.stringify(output)},'rerun-narrow-dark.png'),(await win.webContents.capturePage()).toPNG());
-  win.setContentSize(1000,600);
-  await js('document.documentElement.dataset.theme="light";document.querySelector("aside button[aria-current=true]").focus()');
   win.webContents.debugger.attach('1.3');
   const press=async (key,code)=>{
     for(const type of ['keyDown','keyUp'])await win.webContents.debugger.sendCommand('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code,text:key==='Enter' && type==='keyDown'?'\\r':undefined});
     await settle();
   };
   await win.webContents.debugger.sendCommand('Emulation.setFocusEmulationEnabled',{enabled:true});
-  for (const theme of ['light','dark']) {
-    await js('document.documentElement.dataset.theme='+JSON.stringify(theme));
-    await js('document.querySelector("aside button[aria-label=新建]").focus()');
-    await press('ArrowDown',40);
-    await win.webContents.capturePage();
-    await settle();
-    assert.equal(await js('document.activeElement.textContent.trim()'),'新建任务');
-    await press('Escape',27);
-    assert.ok(await js('document.activeElement.matches("button[aria-label=新建][aria-expanded=false]:focus-visible")'));
-    assert.equal(await js('getComputedStyle(document.activeElement).outlineStyle'),'solid');
-    await js('document.querySelector("[aria-label=更多任务操作]").click()');
-    await win.webContents.capturePage();
-    await settle();
-    const edit = 'document.querySelector("[role=menu] [role=menuitem]")';
-    const point = await js('(() => {const r='+edit+'.getBoundingClientRect(); return {x:Math.round(r.left+60),y:Math.round(r.top+r.height/2)}})()');
-    const hoverColor = async (coords) => {
-      await win.webContents.capturePage();
-      await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent',{type:'mouseMoved',...coords});
-      await settle();
-      await js(edit+'.getAnimations().forEach(animation=>animation.finish())');
-      return js('getComputedStyle('+edit+').backgroundColor');
-    };
-    assert.equal(await hoverColor({x:1,y:1}),'rgba(0, 0, 0, 0)');
-    assert.notEqual(await hoverColor(point),'rgba(0, 0, 0, 0)');
-    assert.ok(await js(edit+'.matches("button:hover")'));
-    await settle();
-    fs.writeFileSync(path.join(${JSON.stringify(output)},'menu-'+theme+'.png'),(await win.webContents.capturePage()).toPNG());
-    await press('Escape',27);
-    assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'更多任务操作');
-  }
-  await js('document.querySelector("aside button[aria-current=true]").focus()');
-  await js('window.ask({conversationId:"task:fixture",requestId:"other",toolName:"other"})');
-  await settle();
-  assert.equal(await js('document.body.innerText.includes("核对操作")'),false);
+  await click('新建后台任务');
+  assert.equal(await js('document.activeElement.id'),'edit-task-goal');
+  await click('开始任务');
+  assert.equal(await js('window.created'),'生成一份报告');
+  await js('window.showHistory()');await settle();
+  await click('执行记录');
+  assert.ok(await js('document.querySelector("[aria-label=执行时间线]").textContent.includes("HTTP 429")'));
   for(const theme of ['light','dark']){
     win.setContentSize(theme==='light'?1000:500,600);
     await js('document.documentElement.dataset.theme='+JSON.stringify(theme));
@@ -189,16 +123,16 @@ try {
     await settle();
     await click('重新获取审批');
     await settle();
-    assert.ok(await js('document.querySelector("main header").innerText.includes("待审批")'));
+    assert.ok(await js('document.querySelector("main").innerText.includes("等待工具操作确认")'));
     assert.equal(await js('!!document.querySelector("dialog[open]")'),false);
-    await js('document.querySelector("aside button[aria-current=true]").focus()');
+    await js('document.querySelector("#create").focus()');
     await press('Tab',9);
     assert.equal(await js('document.activeElement.innerText'),'核对操作');
     await press('Enter',13);
     assert.ok(await js('document.querySelector("dialog[open]").innerText.includes("检查任务文件")'));
     assert.equal(await js('document.activeElement.innerText'),'取消');
     await press('Escape',27);
-    assert.ok(await js('document.querySelector("main header").innerText.includes("审批提交失败")'));
+    assert.ok(await js('document.querySelector("main").innerText.includes("审批提交失败")'));
     assert.equal(await js('document.activeElement.innerText'),'重新核对');
     await press('Enter',13);
     await js('document.querySelector("dialog footer button:last-child").click()');
@@ -209,149 +143,8 @@ try {
   await js('window.cancelApproval("other");window.finishRerun();document.documentElement.dataset.theme="light"');
   win.setContentSize(1000,600);
   await settle();
-  await js('document.querySelector("aside button[aria-current=true]").focus()');
-  await js('window.resultView("interactive",'+JSON.stringify('root = Stack([TextContent("任务交互示例")])')+')')
-  await settle()
-  await js('document.querySelector("[aria-label=任务正文] button").focus()')
-  await press('Enter',13)
-  assert.equal(await js('document.activeElement.textContent.trim()'),'关闭')
-  await press('Escape',27)
-  assert.equal(await js('!!document.querySelector("dialog")'),false)
-  assert.equal(await js('document.activeElement.textContent.includes("在工作区打开")'),true)
-  await js('window.resultView("bar",'+JSON.stringify('|年度|数量|\\n|---|---|\\n|甲|2|\\n|乙|3|')+')')
-  await settle()
-  assert.equal(await js('document.querySelector("[aria-label=任务正文]").textContent.includes("查看数据")'),true)
-  await js('window.finishRerun()')
-  await settle()
-  await js('document.querySelector("aside button[aria-current=true]").focus()')
-  await press('Tab',9);
-  assert.deepEqual(await js('[document.activeElement.matches('+selector+'),document.activeElement.matches(":focus-visible"),getComputedStyle(document.activeElement).outlineStyle,getComputedStyle(document.activeElement).boxShadow]'),[true,true,'solid','none']);
-  await press('Enter',13);
-  assert.equal(await js('document.querySelector("dialog")?.open && document.activeElement.textContent.trim()'),'取消');
-  await press('Tab',9);
-  assert.equal(await js('document.activeElement.textContent.trim()'),'重新执行');
-  await press('Escape',27);
-  assert.equal(await js('Boolean(document.querySelector("dialog"))'),false);
-  assert.equal(await js('document.activeElement.matches('+selector+')'),true);
-  assert.deepEqual(await js('window.reruns'),[]);
-  win.webContents.debugger.detach();
-  const confirmRerun=async()=>{
-    await js('document.querySelector('+selector+').click()');
-    await settle();
-    await js('document.querySelector("dialog footer button:last-child").click()');
-    await settle();
-  };
-  await js('window.rejectRerun=true');
-  await confirmRerun();
-  assert.ok(await js('document.querySelector("main [role=alert]").innerText.includes("当前状态无法执行")'));
-  assert.ok(await js('document.querySelector('+selector+').matches(":enabled")'));
-  await js('window.rejectRerun=false');
-  await confirmRerun();
-  assert.deepEqual(await js('window.reruns'),['done','done']);
-  assert.equal(await js('Boolean(document.querySelector('+selector+'))'),false);
-  assert.ok(await js('document.querySelector("main header").innerText.includes("等待开始")'));
-  await js('window.finishRerun()');
-  win.setContentSize(1120,840);
-  await click('需处理');
-  await win.webContents.executeJavaScript('window.finishTask()');
-  await new Promise(r=>setTimeout(r,100));
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector("main h1").innerText.includes("整理公开政策资料")'));
-  assert.equal(await win.webContents.executeJavaScript('document.querySelector("aside button[aria-pressed=true]").innerText'),'全部');
-  await win.webContents.executeJavaScript('document.querySelector("input[aria-label=搜索任务]").focus()');
-  await win.webContents.insertText('不存在的标题');
-  await new Promise(r=>setTimeout(r,100));
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector("aside").innerText.includes("没有匹配")'));
-  assert.ok(await js('document.querySelector("main").innerText.includes("没有匹配") && !document.querySelector("main h1")'));
-  await win.webContents.executeJavaScript('document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
-  await new Promise(r=>setTimeout(r,100));
-  assert.equal(await win.webContents.executeJavaScript('document.querySelector("input[aria-label=搜索任务]").value'), '');
-  await js('window.showHistory()');
-  await settle();
-  assert.equal(await js('document.querySelector("article").innerText.trim()'),'42');
-  assert.ok(await js('document.querySelector("header").innerText.includes("本次耗时 7 秒")'));
-  await click('执行记录');
-  const timeline='section[aria-label=执行时间线]';
-  assert.ok(await js('document.querySelector("'+timeline+'").innerText.includes("未记录运行边界")'));
-  assert.deepEqual(await js('Array.from(document.querySelectorAll("'+timeline+' > details"),d=>[d.open,d.textContent.includes("HTTP 429"),!!d.querySelector("[data-kind=output]")])'),[[true,false,true],[false,true,false]]);
-  await click('只看关键事件');
-  assert.equal(await js('document.querySelector("[data-kind=thinking]")'),null);
-  assert.ok(await js('!!document.querySelector("[data-kind=error]")'));
-  await click('只看关键事件');
-  assert.ok(await js('!!document.querySelector("[data-kind=thinking]")'));
-  await js('document.querySelector("'+timeline+' > details:nth-of-type(2) summary").click();document.querySelector("[data-kind=error] summary").click()');
-  await settle();
-  assert.ok(await js('document.querySelector("main").innerText.includes("HTTP 429")'));
-  await win.webContents.capturePage();
-  await settle();
-  fs.writeFileSync(path.join(${JSON.stringify(output)},'history.png'),(await win.webContents.capturePage()).toPNG());
-  win.setContentSize(500,600);
-  await js('document.documentElement.dataset.theme="dark"');
-  await settle();
-  await settle();
-  await win.webContents.capturePage();
-  await settle();
-  fs.writeFileSync(path.join(${JSON.stringify(output)},'history-narrow-dark.png'),(await win.webContents.capturePage()).toPNG());
-  assert.deepEqual(await js('Array.from(document.querySelectorAll("main,main section,main details")).filter(el=>el.scrollWidth>el.clientWidth).map(el=>[el.className,el.scrollWidth,el.clientWidth])'),[]);
-  win.setContentSize(1120,840);
-  await js('document.documentElement.dataset.theme="light"');
-  await click('进行中');
-  assert.ok(await win.webContents.executeJavaScript('document.querySelector("main").innerText.includes("查看全部任务")'));
-  await click('新建');await click('新建任务');await win.webContents.capturePage();await new Promise(r=>setTimeout(r,150));assert.equal(await win.webContents.executeJavaScript('document.activeElement.id'),'task-goal');fs.writeFileSync(path.join(${JSON.stringify(output)},'create.png'),(await win.webContents.capturePage()).toPNG());assert.equal(await win.webContents.executeJavaScript('document.documentElement.scrollWidth>innerWidth'),false);win.setSize(720,900);await new Promise(r=>setTimeout(r,150));assert.equal(await win.webContents.executeJavaScript('document.documentElement.scrollWidth>innerWidth'),false);fs.writeFileSync(path.join(${JSON.stringify(output)},'narrow.png'),(await win.webContents.capturePage()).toPNG());
-  const formatText='document.querySelector("#task-delivery-format").textContent.trim()';
-  assert.equal(await js('document.querySelectorAll("form textarea").length'),1);
-  await js('document.documentElement.style.setProperty("--ui-color-body", "#000000")');
-  assert.deepEqual(await js('(()=>{const s=getComputedStyle(document.querySelector("#task-goal"));return [s.color,s.fontSize,s.fontWeight]})()'),['rgb(0, 0, 0)','14px','450']);
-  await js('document.documentElement.style.removeProperty("--ui-color-body")');
-  assert.equal(await js(formatText),'自动');
-  for(const theme of ['light','dark']){
-    await js('document.documentElement.dataset.theme='+JSON.stringify(theme));
-    for(const width of [1000,500]){
-      win.setContentSize(width,600);
-      await settle();
-      assert.ok(await js('["#task-model","#task-delivery-format","form button[type=submit]"].every(selector=>{const r=document.querySelector(selector).getBoundingClientRect();return r.width>0 && r.left>=0 && r.right<=innerWidth && r.top>=0 && r.bottom<=innerHeight})'),theme+' creation controls at '+width);
-    }
-  }
-  win.webContents.debugger.attach('1.3');
-  await js('window.electronAPI.task.create=async (request,agent,source,conversation,model)=>{window.createdModel=model;window.createdRequest=request;return "fixture"};document.querySelector("#task-goal").focus()');
-  await win.webContents.debugger.sendCommand('Input.insertText',{text:'比较方案，限三个月内的资料'});
-  await press('Tab',9);
-  assert.equal(await js('document.activeElement.id'),'task-model');
-  assert.ok(await js('document.activeElement.innerText.includes("跟随全局模型")'));
-  await press('Enter',13);
-  assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'搜索模型');
-  await win.webContents.debugger.sendCommand('Input.insertText',{text:'test-model'});
-  await press('ArrowDown',40);await press('Enter',13);
-  assert.ok(await js('document.activeElement.innerText.includes("test-model")'));
-  await press('Tab',9);
-  assert.equal(await js('document.activeElement.id'),'task-delivery-format');
-  await press('Enter',13);
-  await press('Escape',27);
-  assert.equal(await js('document.activeElement.id'),'task-delivery-format');
-  await press('Tab',9);
-  assert.equal(await js('document.activeElement.type'),'submit');
-  await press('Enter',13);
-  assert.deepEqual(await js('window.createdModel'),{provider:'openai-compatible',profileId:'cloud',model:'test-model'});
-  assert.equal(await js('window.createdRequest'),'比较方案，限三个月内的资料');
-  await click('新建');await click('新建任务');
-  await win.webContents.capturePage();
-  await settle();
-  assert.equal(await js('document.activeElement.id'),'task-goal');
-  await win.webContents.debugger.sendCommand('Input.insertText',{text:'整理资料'});
-  await press('Tab',9);
-  assert.ok(await js('document.activeElement.innerText.includes("跟随全局模型")'));
-  await press('Tab',9);
-  await press('Enter',13);
-  assert.equal(await js('document.activeElement.textContent.trim()'),'自动');
-  await press('ArrowDown',40);
-  assert.equal(await js('document.activeElement.textContent.trim()'),'PDF');
-  await press('Enter',13);
-  assert.equal(await js(formatText),'PDF');
-  await click('开始任务');
-  assert.equal(await js('window.createdRequest'),'整理资料\\n\\n请生成 PDF 文件。');
-  await click('新建');await click('新建任务');
-  assert.equal(await js(formatText),'自动');
   await js('window.finishRerun();window.electronAPI.task.edit=async(id,prompt,run)=>{if(window.rejectEdit)throw Error("保存失败");window.edited={id,prompt,run};window.updateEdit(prompt,run);return true};void 0');
-  await click('已完成');
+  await settle();
   const openEditor=async()=>{
     await js('document.querySelector("[aria-label=更多任务操作]").click()');
     await settle();
@@ -390,9 +183,8 @@ try {
   await js('window.rejectEdit=false');
   await click('保存修改');
   assert.deepEqual(await js('window.edited'),{id:'done',prompt:'新版任务'.repeat(100)+String.fromCharCode(10,10)+'请生成 PDF 文件。',run:false});
-  assert.ok(await js('document.querySelector("main header").innerText.includes("待执行")'));
-  await click('上次结果');
-  assert.ok(await js('document.querySelector("main").innerText.includes("report.pdf")'));
+  assert.ok(await js('document.querySelector("main").innerText.includes("待执行")'));
+
   await openEditor();
   assert.equal(await js('document.querySelector("#edit-task-format").textContent.trim()'),'PDF');
   await press('Escape',27);
@@ -402,8 +194,8 @@ try {
   await openEditor();
   await js('document.querySelector("dialog input[type=checkbox]").click()');await settle();
   await click('保存并执行');
-  assert.ok(await js('window.edited.run && !document.querySelector("dialog") && !document.querySelector("main header [data-state=draft]")'));
-  await click('新建');await click('新建计划');
+  assert.ok(await js('window.edited.run && !document.querySelector("dialog") && !document.querySelector("main [data-state=draft]")'));
+  await click('定时任务');await click('新建计划');
   assert.ok(await js('document.querySelector("#plan-model").innerText.includes("local-test") && !document.querySelector("#plan-model").innerText.includes("跟随全局模型")'));
   await js('document.querySelector("[aria-label=计划名称]").focus()');
   await win.webContents.debugger.sendCommand('Input.insertText',{text:'每日摘要'});
@@ -435,7 +227,7 @@ try {
   assert.equal(await js('window.plans[0].watch.status'),'completed');
   assert.ok(await js('document.body.innerText.includes("已匹配")'));
   win.webContents.debugger.detach();
-  assert.deepEqual(errors,[]);console.log('Task workspace UI checks passed: results, file opening, filters, live completion, recovery action, draft, sources, creation, narrow layout.');console.log(${JSON.stringify(output)});app.exit(0);}catch(e){console.error(e);app.exit(1)}});`);
+  assert.deepEqual(errors,[]);console.log('Task workspace UI checks passed: chat actions, approvals, editing, sources, creation, schedules, narrow layout.');console.log(${JSON.stringify(output)});app.exit(0);}catch(e){console.error(e);app.exit(1)}});`);
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const code = await new Promise((resolve, reject) => { const child = spawn(require('electron'), [electronFile], { env, windowsHide: true, stdio: 'inherit' }); child.on('error', reject); child.on('exit', resolve); });
   if (code !== 0) throw new Error(`UI verification failed: ${code}`);

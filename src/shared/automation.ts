@@ -4,12 +4,13 @@ export type Frequency = 'hourly' | 'daily' | 'weekly'
 export type Watch = { status:'completed'|'failed'|'blocked'; limit:number; notify:'panel'|'desktop' }
 export type Plan = { watch?:Watch; missedPolicy?: 'skip' | 'once'; modelSelection?: ConversationModel; name: string; prompt: string; frequency: Frequency; time: string; weekday: number }
 export type Schedule = Plan & {
+  conversationId?: string
   id: string; enabled: boolean; next: number; lastTask?: string; issue?: string
   cursor?:number; hits?:number; recent?:string[]; matched?:string; matchedAt?:number
   lastSlot?: number; checkedAt?: number
 }
 export type ScheduleChange =
-  | { action: 'save'; plan: Plan; id?: string }
+  | { action: 'save'; plan: Plan; id?: string; conversationId?: string }
   | { action: 'toggle' | 'delete' | 'run'; id: string }
 
 export function nextOccurrence(plan: Pick<Plan, "time" | "frequency" | "weekday">, after: number): number {

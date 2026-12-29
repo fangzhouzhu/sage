@@ -105,7 +105,7 @@ function TaskActivity({ tasks, onOpen }: { tasks: Props['activeTasks']; onOpen: 
       items={tasks.map(task => ({
         id: task.id, label: (task.scheduleId && names.get(task.scheduleId)) || task.title.replace(/^>\s*/, '') || '未命名任务',
         icon: task.scheduleId ? 'clock' : 'document',
-        iconLabel: task.scheduleId ? '定时任务' : '普通任务',
+        iconLabel: task.scheduleId ? '定时任务' : '后台任务',
         status: task.status === 'pending' ? '排队中' : task.status === 'waiting_for_approval' ? '待审批' : '进行中',
         onSelect: () => onOpen(task.id),
       }))}/>}
@@ -132,6 +132,26 @@ const Sidebar: React.FC<Props> = ({
   unreadConversationIds,
 }) => {
   const { confirm, prompt } = useAppDialog()
+  // A schedule created in chat keeps that conversation's original ID, even
+  // before the first run or when its messages have not been loaded yet.
+  const [scheduledChats, setScheduledChats] = useState(new Set<string>())
+  useEffect(() => {
+    const api = window.electronAPI.automation
+    if (!api) return
+    let revision = 0
+    const refresh = async () => {
+      const current = ++revision
+      try {
+        const plans = await api.list()
+        if (current === revision) setScheduledChats(new Set(plans.flatMap(plan => plan.conversationId ? [plan.conversationId] : [])))
+      } catch (error) {
+        console.warn('读取定时任务关联的会话失败', error)
+      }
+    }
+    void refresh()
+    const unsubscribe = api.onChange?.(refresh)
+    return () => { revision++; unsubscribe?.() }
+  }, [])
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
     try {
       const saved = JSON.parse(localStorage.getItem('sage-pinned-projects') ?? '[]')
@@ -290,6 +310,8 @@ const Sidebar: React.FC<Props> = ({
 
   const renderConversation = (conv: Conversation, inProject: boolean) => {
     const selected = currentView === 'chat' && conv.id === activeId
+    const scheduled = conv.id.startsWith('schedule-') || scheduledChats.has(conv.id)
+    const taskLabel = scheduled ? '定时任务' : conv.id.startsWith('task-') ? '后台任务' : null
     const openMenu = (button: HTMLButtonElement, x = 0, y = 0) => {
       const rect = button.getBoundingClientRect()
       const anchor = x || y ? { top: y, left: x } : { top: rect.top, left: rect.right }
@@ -319,6 +341,11 @@ const Sidebar: React.FC<Props> = ({
         <SidebarTitle title={conv.title} />
         {isPinnedConversation(conv.id) && <span className={styles.pinMark} title="已置顶"><AppIcon name="pin" size={12} /></span>}
         {approvalIds.includes(conv.id) ? <span className={styles.countBadge}>待审批 {approvalIds.filter(id => id === conv.id).length}</span> : renderConvStatus(conv.id)}
+        {taskLabel && (
+          <span className={styles.taskMark} role="img" aria-label={taskLabel} title={taskLabel}>
+            <AppIcon name={scheduled ? 'clock' : 'checklist'} size={12} />
+          </span>
+        )}
       </button>
     )
   }
@@ -341,13 +368,13 @@ const Sidebar: React.FC<Props> = ({
           <span>新对话</span>
         </button>
         <button type="button"
-          aria-label="任务中心" title="任务中心"
+          aria-label="定时任务" title="定时任务"
           aria-current={currentView === 'task' ? 'page' : undefined}
           className={`${styles.navItem} ${currentView === 'task' ? styles.navItemActive : ''}`}
           onClick={() => onViewChange('task')}
         >
-          <span className={styles.navIcon}><AppIcon name="checklist" size={18} /></span>
-          <span>任务中心</span>
+          <span className={styles.navIcon}><AppIcon name="clock" size={18} /></span>
+          <span>定时任务</span>
         </button>
         <button type="button" aria-label="资料空间" title="资料空间"
           aria-current={currentView === 'outputs' ? 'page' : undefined}

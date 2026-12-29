@@ -259,7 +259,7 @@ export default function OutputCenter({ openSource, onCreate }: { openSource: (it
         {folderError && <p role="alert" className={styles.error}>{folderError}</p>}
         <footer className={styles.row}>
           {(selected.taskId || (selected.conversationId && selected.messageId)) &&
-            <Action label={selected.taskId ? '查看任务' : '定位对话'} onClick={() => { dialog.current?.close(); openSource(selected) }} />}
+            <Action label="定位对话" onClick={() => { dialog.current?.close(); openSource(selected) }} />}
           {selected.path && <Action label="打开目录" icon="folder" onClick={async () => {
             try { setFolderError(await window.electronAPI.revealInFolder(selected.path!) || '') }
             catch (e) { setFolderError((e as Error).message) }

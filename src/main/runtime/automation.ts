@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { nextOccurrence, type Plan, type Schedule, type ScheduleChange } from '../../shared/automation'
 import { atomicWriteJsonSync, readActiveConfig } from './persistence'
 import { isShutdownPending } from './shutdown'
-import { isRestorePending } from '../storage'
+import { getConversationMeta, isRestorePending } from '../storage'
 import { listTasks, createAndRunTask, hasScheduleInProgress } from '../taskRunner'
 import { writeAppLog } from './logger'
 
@@ -68,8 +68,12 @@ function announce(){
 }
 
 function start(item: Schedule) {
-  if (hasScheduleInProgress(item.id)) throw new Error('上一次任务尚未结束，请先在任务中心处理。')
-  item.lastTask = createAndRunTask(item.prompt, null, item.id, 'task', item.modelSelection)
+  if (item.conversationId && !getConversationMeta(item.conversationId)) {
+    item.enabled = false
+    throw new Error('原会话已删除，请在新会话重新创建定时任务。')
+  }
+  if (hasScheduleInProgress(item.id)) throw new Error('上一次任务尚未结束，请先在聊天中处理。')
+  item.lastTask = createAndRunTask(item.prompt, null, item.id, 'task', item.modelSelection, item.conversationId)
   delete item.issue
 }
 
@@ -88,7 +92,17 @@ export function updateSchedule(change: ScheduleChange, now = Date.now()) {
       Object.assign(item,plan,{watch:plan.watch,next:nextOccurrence(plan,now),issue:undefined})
       if(item.watch&&(item.hits??0)>=item.watch.limit)item.enabled=false
     }
-    else items.unshift({ ...plan,...(plan.watch?{cursor:now}:{}), id: randomUUID(), enabled: true, next: nextOccurrence(plan, now) })
+    else {
+      const { conversationId } = change
+      if (conversationId !== undefined) {
+        if (plan.watch || typeof conversationId !== 'string' || !conversationId || !getConversationMeta(conversationId))
+          throw new Error('找不到发起会话，请重新打开会话后重试。')
+        const duplicate = items.find(row => row.conversationId === conversationId && row.prompt === plan.prompt &&
+          row.frequency === plan.frequency && row.time === plan.time && (plan.frequency !== 'weekly' || row.weekday === plan.weekday))
+        if (duplicate) throw new Error('当前会话已有相同的定时计划，请在「定时任务」中查看或启用。')
+      }
+      items.unshift({ ...plan, conversationId, ...(plan.watch ? { cursor: now } : {}), id: randomUUID(), enabled: true, next: nextOccurrence(plan, now) })
+    }
   } else {
     if (!item) throw new Error('计划不存在。')
     if (change.action === 'delete') items = items.filter(s => s !== item)

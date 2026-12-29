@@ -1,3 +1,4 @@
+import { scheduleTime as describe } from '../scheduleRequest'
 import { taskOutcome } from '../taskOutcome'
 import React, { useEffect, useRef, useState } from 'react'
 import type { Task } from '../../../preload'
@@ -11,14 +12,12 @@ import { useAppDialog } from './AppDialogProvider'
 import panelStyles from './Workbench.module.css'
 import styles from './AutomationPanel.module.css'
 
+export { describe }
+
 const labels = { hourly: '每小时', daily: '每天', weekly: '每周' }
 const weekdays = Array.from('日一二三四五六', (day,i) => ({ value: String(i), label: '周' + day }))
 const blank: Plan = { name: '', prompt: '', frequency: 'daily', time: '09:00', weekday: 1 }
-export function describe(plan: Plan) {
-  if (plan.frequency === 'weekly') return '每' + weekdays[plan.weekday].label + ' ' + plan.time
-  if (plan.frequency === 'hourly') return '每小时 ' + plan.time.slice(3) + ' 分'
-  return '每天 ' + plan.time
-}
+
 const taskStatusLabels: Record<Task['status'], string> = {
   completed: '已完成', running: '运行中', pending: '排队中', paused: '已暂停', blocked: '需要处理',
   cancelled: '已停止', failed: '执行中断', waiting_for_approval: '待审批', waiting_for_input: '待补充',
@@ -146,17 +145,20 @@ export function activeRun(task: Task) {
   return !['completed', 'failed', 'cancelled'].includes(task.status)
 }
 
-export default function AutomationPanel({ source, schedules, item, tasks, openTask, historyState, retryHistory }: {
+export default function AutomationPanel({ source, schedules, item, tasks, openTask, openScheduleChat, historyState, retryHistory }: {
   source: ModelSource
   schedules: ReturnType<typeof useSchedules>
   item?: Schedule
   tasks: Task[]
   openTask: (task: Task) => void
+  openScheduleChat?: (item: Schedule, runs: Task[]) => Promise<void>
   historyState: 'loading' | 'ready' | 'error'
   retryHistory: () => void
 }) {
   const { draft, setDraft, error, loading, listError, busy, notice, retry, openEditor, closeEditor, apply } = schedules
   const [limit, setLimit] = useState(5)
+  const [opening, setOpening] = useState(false)
+  const [chatError, setChatError] = useState(false)
   const runs = item ? tasks.filter(task => task.scheduleId === item.id) : []
   const latest = runs[0]
   const failure = latest?.status === 'failed' || latest?.status === 'blocked'
@@ -219,6 +221,20 @@ export default function AutomationPanel({ source, schedules, item, tasks, openTa
       </div>
       <div className={styles.meta}><strong className={item.enabled ? styles.success : ''}>{item.enabled && <AppIcon name="check" size={15}/>}{item.enabled ? '已启用' : '已暂停'}</strong> · 按本机时间执行</div>
       <div className={styles.content}>
+        {!item.watch && openScheduleChat && (latest || item.conversationId) && <>
+          <div className={styles.chatEntry}>
+            {latest && <span>上次运行于 <RunTime value={latest.createdAt} /></span>}
+            {item.conversationId && <span>结果发回原会话</span>}
+            <button type="button" className={styles.link} disabled={opening} onClick={async () => {
+              setOpening(true)
+              setChatError(false)
+              try { await openScheduleChat(item, runs) }
+              catch { setChatError(true) }
+              finally { setOpening(false) }
+            }}>{opening ? '正在打开…' : '打开聊天'}<AppIcon name="openExternal" size={15}/></button>
+          </div>
+          {chatError && <p className={styles.issue} role="alert">无法读取会话，请重新打开聊天。</p>}
+        </>}
         {item.watch?<div className={panelStyles.modelName}>监控 · {{completed:'已完成',failed:'失败',blocked:'受阻'}[item.watch.status]} · 已匹配 {item.hits??0}/{item.watch.limit}
           {item.matched&&tasks.find(t=>t.id===item.matched)&&<FormButton onClick={()=>openTask(tasks.find(t=>t.id===item.matched)!)}>查看最近匹配</FormButton>}
         </div>:<p className={panelStyles.modelName}>执行模型 · {modelLabel(source.modelConfig, item.modelSelection)}</p>}

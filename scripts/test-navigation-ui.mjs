@@ -78,8 +78,8 @@ async function check(url, output) {
     await settle()
     await wait(200)
     assert.equal(await js('getComputedStyle(document.querySelector("[aria-label=打开设置]").parentElement, "::before").backdropFilter'), 'none')
-    assert.deepEqual(await js('(() => { const s = getComputedStyle(document.querySelector("[aria-label=任务中心] span:last-child")); return [s.fontSize, s.lineHeight, s.fontWeight] })()'), ['14px', '20px', '450'])
-    for (const label of ['新对话', '任务中心', '资料空间', '打开设置']) {
+    assert.deepEqual(await js('(() => { const s = getComputedStyle(document.querySelector("[aria-label=定时任务] span:last-child")); return [s.fontSize, s.lineHeight, s.fontWeight] })()'), ['14px', '20px', '450'])
+    for (const label of ['新对话', '定时任务', '资料空间', '打开设置']) {
       assert.equal(await js('document.querySelector("#app-sidebar [aria-label=' + label + '] svg").getBoundingClientRect().width'), 18)
     }
     await capture('home-' + theme)
@@ -307,7 +307,7 @@ async function check(url, output) {
         assert.ok(await js(button + '.ariaExpanded === "true"'))
         assert.ok(['置顶', '取消置顶'].includes(await active()))
         assert.ok(await js(`(() => {
-          const nav = document.querySelector('#app-sidebar [aria-label=任务中心]')
+          const nav = document.querySelector('#app-sidebar [aria-label=定时任务]')
           const center = el => el.getBoundingClientRect().top + el.offsetHeight / 2
           return [nav, ${button}, document.activeElement].every(row => {
             const label = row.querySelector('span:not(:has(svg))')

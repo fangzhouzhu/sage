@@ -87,7 +87,7 @@ flowchart TD
 
 ## 工具、项目与任务
 
-[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。每个新工具回执包含 `runId`、`stepId`、`attempt`、`callId`、`status`、`timestamp` 和只含工具名称与轮次的 `payload`。旧回执允许缺少新增字段。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，普通操作和任务中心分别设置审批方式。
+[执行内核](../src/main/runtime/agentRuntime.ts)处理参数校验、授权、缓存、重复请求、调用预算和回执。每个新工具回执包含 `runId`、`stepId`、`attempt`、`callId`、`status`、`timestamp` 和只含工具名称与轮次的 `payload`。旧回执允许缺少新增字段。不同操作的去重规则不同。项目读取可以复用结果，写入和重复失败的操作可能被直接跳过。需审批的请求由主进程与界面协调，聊天及其后台任务使用常规审批设置，定时任务和旧版独立任务使用任务审批设置。
 
 项目执行使用[变更记录](../src/main/runtime/codeChanges.ts)、[验证计划](../src/main/runtime/projectVerification.ts)和[检查点](../src/main/runtime/projectCheckpoint.ts)。恢复时核对原有结果、权限和文件版本。工作树按会话隔离，直接编辑同一主目录的会话共享磁盘变更。
 
@@ -122,7 +122,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  UI[对话、项目、任务中心] --> Main[主进程权限与会话上下文]
+  UI[对话、项目、定时任务] --> Main[主进程权限与会话上下文]
   Main --> Run[任务执行器与 TaskSpec]
   Run --> Check[回执、引用与格式验收]
   Check -->|可修复且预算充足| Run

@@ -126,3 +126,18 @@ test('model selection survives switching, renaming and reopening two conversatio
   assert.deepEqual(chats.find(c => c.id === 'second').modelSelection, b)
   assert.deepEqual(structuredClone(store.loadConversation(meta.id)), messages)
 })
+
+test('legacy task links look up structured replies only and respect deletion', async t => {
+  const { store } = fixture(t)
+  await store.saveConversation(meta, [
+    { ...messages[0], content: 'other', task: { id: 'ignored' } },
+    { ...messages[1], task: { id: 'run-123' } },
+  ])
+  assert.equal(store.findTaskConversation('other'), undefined)
+  assert.equal(store.findTaskConversation('ignored'), undefined)
+  assert.equal(store.findTaskConversation('run-12'), undefined)
+  assert.equal(store.findTaskConversation('run-123'), meta.id)
+  assert.equal(store.taskConversationLinks().get('run-123'), meta.id)
+  await store.deleteConversation(meta.id)
+  assert.equal(store.findTaskConversation('run-123'), undefined)
+})

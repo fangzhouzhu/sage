@@ -145,7 +145,7 @@ export default function ApprovalSettings({ compactScope, disabled }: { compactSc
       title: '要开启完全访问吗？',
       message: scope === 'regular'
         ? '常规对话中的工具将在当前访问范围内执行操作，无需逐次确认。'
-        : '任务中心和定时任务中的工具将在当前访问范围内执行操作，无需逐次确认。',
+        : '历史独立任务和定时任务中的工具将在当前访问范围内执行操作，无需逐次确认。',
       details: <ul className={styles.accessDetails}>
         <li><AppIcon name="folder" size={20} /><div><strong>文件和文件夹</strong><div>读取、创建、修改或删除可访问的文件。</div></div></li>
         <li><AppIcon name="code" size={20} /><div><strong>终端命令</strong><div>运行命令和脚本，可能更改文件或系统配置。</div></div></li>
@@ -178,7 +178,7 @@ export default function ApprovalSettings({ compactScope, disabled }: { compactSc
         <span className={styles.icon}><AppIcon name={scope === 'regular' ? 'chat' : 'tasks'} size={18} /></span>
         <div className={styles.copy}>
           <h3>{scope === 'regular' ? '常规' : '任务'}</h3>
-          <p>{scope === 'regular' ? '普通对话及其转入后台的任务。项目对话使用下方的文件夹设置。' : '从任务中心创建的任务和定时任务。'}</p>
+          <p>{scope === 'regular' ? '普通对话及其转入后台的任务。项目对话使用下方的文件夹设置。' : '定时任务及以前单独创建的任务。'}</p>
         </div>
         {select(scope)}
       </div>)}

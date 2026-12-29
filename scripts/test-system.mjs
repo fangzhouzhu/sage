@@ -382,6 +382,7 @@ test('background tasks retain agent identity and use task approvals instead of l
   await runner.flushTaskWrites()
   const saved = JSON.parse(fs.readFileSync(path.join(store.getDataDir(), 'tasks.json')))
   assert.equal(saved.find(task => task.id === id).agentProfileId, 'offline')
+  assert.equal(saved.find(task => task.id === id).conversationId, 'task-' + id)
   store.deleteAgentProfile('offline')
   const requestCount = requests.length
   assert.ok(runner.rerunTask(id))
@@ -1025,17 +1026,19 @@ test('paused runs yield slots at checkpoints and shutdown retains safe progress 
   const model = { OPENAI_COMPATIBLE_TOOLS: [], invokeOpenAICompatibleChat: () => new Promise(resolve => replies.push(resolve)) }
   const { load, dir } = environment({ './openaiCompatible': model })
   const runner = load('src/main/taskRunner.ts')
-  const [first, second, third] = ['第一','第二','第三'].map(text => runner.createAndRunTask(text))
+  const { TASK_CONCURRENCY_LIMIT: limit } = load('src/shared/taskWorkflow.ts')
+  const ids = Array.from({ length: limit + 1 }, (_, i) => runner.createAndRunTask('任务' + i))
+  const [first, second] = ids
+  const queued = ids.at(-1)
   try {
-    await until(() => replies.length === 2)
-    assert.equal(runner.getTask(third).status, 'pending')
-    runner.pauseTask(first)
-    runner.pauseTask(second)
+    await until(() => replies.length === limit)
+    assert.equal(runner.getTask(queued).status, 'pending')
+    for (const id of ids.slice(0, limit)) runner.pauseTask(id)
     replies.forEach(resolve => resolve({ content: 'plan', toolCalls: [] }))
-    await until(() => replies.length === 3)
-    assert.equal(runner.getTask(third).status, 'running')
+    await until(() => replies.length === limit + 1)
+    assert.equal(runner.getTask(queued).status, 'running')
     assert.equal(runner.resumeTask(first), true)
-    await until(() => replies.length === 4)
+    await until(() => replies.length === limit + 2)
     assert.equal(runner.getTask(second).status, 'paused')
   } finally { await runner.stopTasksForQuit() }
   const next = environment({ electron: { app: { getPath: () => dir }, BrowserWindow: { getAllWindows: () => [] } }, './openaiCompatible': model })
@@ -1066,4 +1069,63 @@ test('only locally authored preferences qualify, recalled after consent until ex
   assert.doesNotMatch(memory.memoryPrompt(memory.saveMemory(undefined,original)),/简洁/)
   original.personal.fact=undefined
   assert.equal(memory.saveMemory(undefined,original).personal.enabled,false)
+})
+
+test('task creation binds validated chat origins and keeps standalone approvals separate', () => {
+  const handlers = {}, calls = []
+  const modelSelection = { provider: 'ollama', model: 'local' }
+  const { load } = environment({
+    electron: { ipcMain: { handle: (name, fn) => { handlers[name] = fn } } },
+    '../storage': { getConversationMeta: id => id === 'origin' ? { id, modelSelection } : undefined },
+    '../taskRunner': { createAndRunTask: (...args) => calls.push(args) }, '../agent': {}, '../openaiCompatible': {},
+  })
+  load('src/main/ipc/registerAppIpc.ts').registerAppIpcHandlers()
+  const create = handlers['task:create']
+  assert.throws(() => create({}, '请整理', null, 'chat', 'deleted'), /找不到/)
+  create({}, '整理', null, 'chat', 'origin')
+  create({}, '报告', null, undefined, 'origin')
+  create({}, '选定模型', null, 'chat', 'origin', { provider: 'ollama', model: 'other' })
+  assert.deepEqual(calls, [
+    ['整理', null, undefined, 'regular', modelSelection, 'origin'],
+    ['报告', null, undefined, 'task', undefined],
+    ['选定模型', null, undefined, 'regular', { provider: 'ollama', model: 'other' }, 'origin'],
+  ])
+})
+
+test('opening a legacy task resolves its original chat lazily and reuses the result', () => {
+  const reads = []
+  const { load } = environment({
+    './database/tasks': { loadTaskStore: () => ['linked', 'standalone'].map(id => ({
+      id, status: 'completed', prompt: '旧任务', steps: [], createdAt: 1, updatedAt: 2, result: '完成', outputFiles: [],
+    })) },
+    './storage': { findTaskConversation: id => { reads.push(id); return id === 'linked' ? 'existing' : undefined } },
+  })
+  const runner = load('src/main/taskRunner.ts')
+  assert.equal(runner.listTasks().length, 2)
+  assert.equal(runner.getTask('linked').conversationId, undefined)
+  assert.deepEqual(reads, [])
+  assert.equal(runner.getTask('linked', true).conversationId, 'existing')
+  assert.equal(runner.getTask('linked', true).conversationId, 'existing')
+  assert.equal(runner.getTask('standalone', true).conversationId, 'task-standalone')
+  assert.deepEqual(reads, ['linked', 'standalone'])
+})
+
+test('legacy import scans once and links standalone records only after chat persistence', async () => {
+  let scans = 0
+  const { load } = environment({
+    './database/tasks': { loadTaskStore: () => ['linked', 'solo'].map(id => ({
+      id, status: 'completed', prompt: '旧任务', steps: [], createdAt: 1, updatedAt: 2, result: '完成', outputFiles: [],
+    })) },
+    './runtime/taskProcess': { persistTasks: async () => {} },
+    './storage': { taskConversationLinks: () => { scans++; return new Map([['linked', 'original']]) }, isRestorePending: () => false },
+  })
+  const runner = load('src/main/taskRunner.ts')
+  const initial = runner.listTasks(true)
+  assert.equal(scans, 1)
+  assert.equal(initial.find(task => task.id === 'linked').conversationId, 'original')
+  assert.equal(initial.find(task => task.id === 'solo').conversationId, undefined)
+  runner.recordTaskChat('task-solo')
+  assert.equal(runner.listTasks(true).find(task => task.id === 'solo').conversationId, 'task-solo')
+  assert.equal(scans, 1)
+  await runner.flushTaskWrites()
 })

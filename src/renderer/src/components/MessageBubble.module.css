@@ -30,6 +30,13 @@
   align-items: flex-end;
 }
 
+.scheduleOrigin, .scheduleTime {
+  font-size: 13px;
+  color: var(--ui-color-muted);
+}
+.scheduleOrigin { display: inline-flex; align-items: center; gap: 5px; }
+.scheduleTime { align-self: center; margin-block: 18px 12px; }
+
 .assistantWrapper .content {
   --reply-inset: 26px;
   align-items: flex-start;
@@ -505,59 +512,6 @@
 .moreToolRuns { padding: 6px 8px; align-self: flex-start; border: 0; border-radius: 5px; background: transparent; color: var(--ui-color-secondary); font: inherit; font-size: 13px; cursor: pointer; }
 .moreToolRuns:hover { background: light-dark(#edf3f8, var(--dark-surface-hover)); }
 
-.taskPanel { width:min(100%,650px); min-width:0; overflow-wrap:anywhere; }
-.taskPanelHeader { display:flex; flex-wrap:wrap; justify-content:space-between; gap:10px; padding-block:8px; }
-.taskPanelTitle { font-size:14px; font-weight:600; color:var(--ui-color-primary); }
-
-.taskPanelMeta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
-  color: var(--ui-color-body);
-  font-size: 12px;
-}
-
-.taskStatusBadge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: var(--ui-radius-xs);
-  font-weight: 550;
-}
-
-.taskStatus_pending,
-.taskStatus_running,
-.taskStatus_waiting_for_approval,
-.taskStatus_waiting_for_input {
-  background: light-dark(rgba(237, 237, 237, 0.92), color-mix(in srgb, var(--dark-surface-raised) 92%, transparent));
-  color: var(--ui-color-body);
-}
-
-.taskStatus_paused,
-.taskStatus_blocked,
-.taskStatus_cancelled {
-  background: light-dark(rgba(240, 240, 240, 0.96), color-mix(in srgb, var(--dark-surface-raised) 96%, transparent));
-  color: var(--ui-color-body);
-}
-
-.taskStatus_completed {
-  background: light-dark(rgba(221, 248, 232, 0.96), color-mix(in srgb, var(--dark-surface-accent) 96%, transparent));
-  color: light-dark(#13744c, var(--dark-text-accent));
-}
-
-.taskStatus_failed {
-  background: light-dark(rgba(255, 233, 236, 0.96), color-mix(in srgb, var(--dark-surface-danger) 96%, transparent));
-  color: light-dark(#b42318, var(--dark-text-danger));
-}
-
-.taskPanelActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
 .checkpointActions {
   display: flex;
   flex-wrap: wrap;
@@ -585,70 +539,6 @@
 .taskActionBtn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-
-.taskActionBtnDanger {
-  color: light-dark(#b42318, var(--dark-text-danger));
-  border-color: rgba(240, 139, 151, 0.72);
-}
-
-.taskEmptyState {
-  padding: 14px 15px;
-  color: var(--ui-color-body);
-  font-size: 12.5px;
-}
-
-.taskSectionToggle {
-  max-width:100%; display:flex; align-items:center; gap:8px; min-height:32px;
-  padding:4px 0; border:0; background:transparent; color:var(--ui-color-muted);
-  font-size:13px; text-align:left; cursor:pointer; overflow-wrap:anywhere;
-}
-.taskSectionToggle:hover { color:var(--ui-color-primary); }
-.taskChevron { flex: none; color: var(--ui-color-body); }
-[aria-expanded="true"] > .taskChevron { transform: rotate(90deg); }
-
-.taskStepList { display:grid; margin:8px 0 12px 6px; border-left:1px solid var(--ui-border); padding-inline-start:12px; }
-.taskStepItem { min-width:0; }
-.taskStepHeader {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: none;
-  background: transparent;
-  text-align: left;
-  color: var(--ui-color-body);
-  cursor: pointer;
-}
-
-.taskStepHeader:disabled {
-  cursor: default;
-}
-
-.taskStepIcon {
-  flex-shrink: 0;
-}
-
-.taskStepLabel {
-  flex: 1;
-  font-size: 12.5px;
-  font-weight: 700;
-}
-
-.taskStepContent,
-.taskStepOutput {
-  margin: 0;
-  padding: 0 12px 12px;
-  color: var(--ui-color-body);
-  font-size: 12px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.taskStepOutput {
-  color: var(--ui-color-body);
 }
 
 .toolCall { min-width: 0; background: transparent; border: 0; border-radius: 5px; font-size: 13px; color: var(--ui-color-body); }

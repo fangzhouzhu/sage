@@ -13,7 +13,7 @@
 | 如何启动、接入模型、第一次提问 | [快速开始](../README.md#快速开始) |
 | 对话、项目、附件、知识库、技能和备份 | [使用指南](user-guide.md) |
 | 哪些动作会询问，哪些操作可能改动本机文件 | [操作审批与文件访问](agent-permissions.md) |
-| 如何创建、定时执行、恢复和验收任务 | [任务中心与执行流程](general-task-engine.md) |
+| 如何创建、定时执行、恢复和验收任务 | [后台任务与执行流程](general-task-engine.md) |
 | 如何接入微信通道和本机接口 | [OpenClaw 接入](openclaw-sage-agent.md) |
 | 请求如何跨进程处理，数据保存在哪里 | [技术架构](technical-architecture.md) |
 | 迁移、备份、凭据、异常退出和故障排查 | [系统可靠性](system-reliability.md) |

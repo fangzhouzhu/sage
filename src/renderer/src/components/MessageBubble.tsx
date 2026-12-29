@@ -1,9 +1,10 @@
+import { TaskControls } from './TaskControls'
+import { getTaskMessageContent, isSchedulePrompt, isTaskPrompt } from '../taskChat'
 import { ChatQuotes, splitQuotes } from './ChatQuotes'
 import { UIMessage, OpenUISurface } from './OpenUISurface'
 import { MarkdownPre, AnswerTable } from './AnswerMarkdown'
 import { withMessageBlocks } from './MessageBlocks'
 import type { PreviewTarget } from '../../../shared/preview'
-import { taskOutcome } from '../taskOutcome'
 import { FormTextarea } from './FormField'
 import React, { useRef } from 'react'
 import StreamingMarkdown from './StreamingMarkdown'
@@ -12,7 +13,6 @@ import remarkGfm from 'remark-gfm'
 import type { DocumentAttachment, ImageAttachment } from '../../../preload'
 import type { EvidenceSource } from '../../../shared/evidence'
 import { hasRecordedActions, shouldRetryWithoutTools, type Message } from '../types/conversation'
-import type { ReactNode } from 'react'
 import styles from './MessageBubble.module.css'
 import AppMenu, { type AppMenuItem } from './AppMenu'
 import AppIcon from './AppIcon'
@@ -44,26 +44,6 @@ interface Props {
   onPreviewFile?: (change: PreviewTarget) => void
 }
 
-const TASK_STATUS_LABELS: Record<NonNullable<Message['task']>['status'], string> = {
-  pending: '等待中',
-  running: '执行中',
-  paused: '已暂停',
-  waiting_for_approval: '待审批',
-  waiting_for_input: '待输入',
-  blocked: '已阻塞',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-}
-
-const TASK_STEP_ICONS: Record<NonNullable<Message['task']>['steps'][number]['type'], ReactNode> = {
-  plan: '📋',
-  thinking: '🤔',
-  tool_call: '🔧',
-  tool_result: '📄',
-  output: <AppIcon name="check" size={16} />,
-  error: '❌',
-}
 function localPath(href: string) {
   try {
     if (href.startsWith('localfile://')) return decodeURIComponent(href.slice(12))
@@ -449,137 +429,6 @@ const DocumentAttachmentList: React.FC<{ documents: DocumentAttachment[] }> = ({
   )
 }
 
-const TaskMessagePanel: React.FC<{
-  task: NonNullable<Message['task']>
-  history?: boolean
-}> = ({ task, history }) => {
-  const [expandedSteps, setExpandedSteps] = React.useState<Record<string, boolean>>({})
-  const [isStepListExpanded, setIsStepListExpanded] = React.useState(!!history)
-  const [isSubmitting, setIsSubmitting] = React.useState(false)
-  const toggleStep = (stepId: string) => {
-    setExpandedSteps((prev) => ({
-      ...prev,
-      [stepId]: !prev[stepId],
-    }))
-  }
-
-  const runTaskAction = async (action: () => Promise<unknown>) => {
-    setIsSubmitting(true)
-    try {
-      await action()
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
-
-  const canPause = task.status === 'running'
-  const canResume = task.status === 'paused' || task.status === 'blocked'
-  const canCancel = ['running', 'paused', 'waiting_for_approval', 'waiting_for_input', 'blocked'].includes(task.status)
-  const canRerun = ['completed', 'failed', 'cancelled', 'blocked'].includes(task.status)
-
-  return (
-    <div className={styles.taskPanel}>
-      <div className={styles.taskPanelHeader}>
-        <div>
-          <div className={styles.taskPanelTitle}>{task.title}</div>
-          <div className={styles.taskPanelMeta}>
-            <span className={`${styles.taskStatusBadge} ${styles[`taskStatus_${task.status}`]}`}>
-              {taskOutcome(task) ?? TASK_STATUS_LABELS[task.status]}
-            </span>
-            <span>{task.steps.length} 步</span>
-            <span>{new Date(task.updatedAt).toLocaleString('zh-CN')}</span>
-          </div>
-        </div>
-        <div className={styles.taskPanelActions}>
-          {canPause && (
-            <button
-              type="button"
-              className={styles.taskActionBtn}
-              onClick={() => void runTaskAction(() => window.electronAPI.task.pause(task.id))}
-              disabled={isSubmitting}
-            >
-              暂停
-            </button>
-          )}
-          {canResume && (
-            <button
-              type="button"
-              className={styles.taskActionBtn}
-              onClick={() => void runTaskAction(() => window.electronAPI.task.resume(task.id))}
-              disabled={isSubmitting}
-            >
-              继续
-            </button>
-          )}
-          {canCancel && (
-            <button
-              type="button"
-              className={`${styles.taskActionBtn} ${styles.taskActionBtnDanger}`}
-              onClick={() => void runTaskAction(() => window.electronAPI.task.cancel(task.id))}
-              disabled={isSubmitting}
-            >
-              停止
-            </button>
-          )}
-          {canRerun && (
-            <button
-              type="button"
-              className={styles.taskActionBtn}
-              onClick={() => void runTaskAction(() => window.electronAPI.task.rerun(task.id))}
-              disabled={isSubmitting}
-            >
-              重跑
-            </button>
-          )}
-        </div>
-      </div>
-
-      {task.steps.length === 0 ? (
-        <div className={styles.taskEmptyState}>{history ? '没有记录执行步骤' : '任务已创建，等待执行明细同步…'}</div>
-      ) : (
-        <>
-          {!history && <button
-            type="button"
-            className={styles.taskSectionToggle}
-            onClick={() => setIsStepListExpanded((prev) => !prev)}
-            aria-expanded={isStepListExpanded}
-          >
-            <span>{isStepListExpanded ? '执行记录' : task.steps.at(-1)?.label || '执行记录'}</span>
-            <AppIcon name="chevronRight" size={15} className={styles.taskChevron} />
-          </button>}
-          {isStepListExpanded && <div className={styles.taskStepList}>
-          {task.steps.map((step) => {
-            const expanded = Boolean(expandedSteps[step.id])
-            const hasDetail = Boolean(step.content) && step.type !== 'output'
-
-            return (
-              <div key={step.id} className={styles.taskStepItem}>
-                <button
-                  type="button"
-                  className={styles.taskStepHeader}
-                  onClick={() => hasDetail && toggleStep(step.id)}
-                  aria-expanded={hasDetail ? expanded : undefined}
-                  disabled={!hasDetail}
-                >
-                  <span className={styles.taskStepIcon}>{TASK_STEP_ICONS[step.type]}</span>
-                  <span className={styles.taskStepLabel}>{step.label}</span>
-                  {hasDetail && <AppIcon name="chevronRight" size={15} className={styles.taskChevron} />}
-                </button>
-                {expanded && hasDetail && <pre className={styles.taskStepContent}>{step.content}</pre>}
-                {step.type === 'output' && step.content && (
-                  <pre className={styles.taskStepOutput}>{step.content}</pre>
-                )}
-              </div>
-            )
-          })}
-          </div>}
-        </>
-      )}
-
-    </div>
-  )
-}
-
 function ContextSummary({ context, model, skill, toolCount }: {
   context?: import('../../../shared/replyVersion').ReplyContext
   model?: string; skill?: string; toolCount?: number
@@ -648,6 +497,7 @@ function CopyMessage({ onCopy }: { onCopy: () => void }) {
 }
 
 function modelFailure(text: string) {
+  if (text.startsWith('定时任务创建失败：')) return [text, '修改输入后重新发送。']
   if (/当前对话正在生成中/.test(text))
     return ['上一轮回复仍在生成', '请等上一轮结束后重试。已有回答可在历史版本中查看。']
   if (/不支持图片输入|(?:unsupported|not support|does not support).{0,60}(?:image|vision)|(?:image_url|image input|vision).{0,60}(?:unsupported|not supported)/i.test(text))
@@ -823,10 +673,10 @@ const MessageBubble: React.FC<Props> = ({
     )
   }
 
-  const reply = splitTruncatedReply(message.content)
+  const reply = splitTruncatedReply(taskActive && message.task ? getTaskMessageContent(message.task) : message.content)
   const visibleReply = isUser ? message.content : stripPrivateReasoning(reply.text)
   const answer = isUser ? visibleReply : stripToolMarkup(visibleReply)
-  const activity = !isUser && !taskActive ? replyActivity(message, answer) : null
+  const activity = !isUser ? replyActivity(message, answer) : null
   const body = answer || activity?.draft || ''
   const displayContent = isUser || message.isStreaming ? body : presentFiles(body, [...outputs,...resultFiles])
   const diagnostic = message.replyError ? stripPrivateReasoning(message.replyError.message) : visibleReply
@@ -839,7 +689,7 @@ const MessageBubble: React.FC<Props> = ({
   const documentAttachments = message.documentAttachments ?? []
   const empty = !hasTextContent && !attachments.length && !outputs.length && !resultFiles.length && !message.fileChanges?.length
   const interrupted = message.isStopped || reply.truncated || (failure && showReplyBody && hasTextContent)
-  const recovery = interrupted ? '继续回答' : failure || empty ? '重试' : null
+  const recovery = failure && diagnostic.startsWith('定时任务创建失败：') ? null : interrupted ? '继续回答' : failure || empty ? '重试' : null
   const duration = replyDuration(message)
   const items: AppMenuItem[] = []
   if (message.modelInfo || duration !== undefined) items.push({ label: '回答详情', icon: 'info', onSelect: () => setPanel('回答详情') })
@@ -848,13 +698,14 @@ const MessageBubble: React.FC<Props> = ({
   const rect = anchor?.getBoundingClientRect()
   const closePanel = () => { setPanel(null); more.current?.focus() }
   const prompt = isUser ? splitQuotes(message.content) : null
+  const scheduled = isSchedulePrompt(message)
+  const backgroundPrompt = isTaskPrompt(message)
   const isImageOnlyBubble =
     attachments.length > 0 && documentAttachments.length === 0 && !hasTextContent
 
   return (
     <div className={`${styles.wrapper} ${isUser ? styles.userWrapper : styles.assistantWrapper} ${readOnly ? styles.readOnly : ''}`}>
       <div className={styles.content}>
-        {message.task && taskActive && <TaskMessagePanel task={message.task} />}
         {activity && <ConversationActivity
           key={message.id}
           message={message}
@@ -865,13 +716,19 @@ const MessageBubble: React.FC<Props> = ({
           projectMode={projectMode}
           awaitingApproval={awaitingApproval}
           onPreviewFile={onPreviewFile}
-        >
-          {message.task && <TaskMessagePanel task={message.task} history />}
-        </ConversationActivity>}
+        />}
+
+        {!isUser && !readOnly && message.task && <TaskControls task={message.task} />}
 
         {/* 消息内容 */}
         {isUser && (
           <>
+            {(scheduled || backgroundPrompt) && <>
+              {created && Number.isFinite(created.getTime()) && <time className={styles.scheduleTime} dateTime={created.toISOString()}>
+                {created.toLocaleString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}
+              </time>}
+              <span className={styles.scheduleOrigin}><AppIcon name={scheduled ? 'clock' : 'tasks'} size={14} />{scheduled ? '由定时任务发送' : '后台任务'}</span>
+            </>}
             {attachments.map(attachment => (
               <div key={attachment.id} className={`${styles.bubble} ${styles.userBubble} ${styles.imageOnlyBubble}`}>
                 <AttachmentGallery attachments={[attachment]} onReuse={onAttachmentsReuse} />
@@ -1011,7 +868,7 @@ const MessageBubble: React.FC<Props> = ({
             onClick={() => onRegenerate(message.id)}>
             <AppIcon name={interrupted ? 'play' : 'refresh'} size={14} />{recovery}
           </button>}
-        <div className={`${styles.responseFooter} ${isUser ? styles.userFooter : isLast ? styles.latestReplyFooter : ''}`}>
+        {!taskActive && <div className={`${styles.responseFooter} ${isUser ? styles.userFooter : isLast ? styles.latestReplyFooter : ''}`}>
           {created && Number.isFinite(created.getTime()) && !message.isStreaming && !isEditing && (
             <time className={styles.messageTime} dateTime={created.toISOString()} title={created.toLocaleString('zh-CN')}>
               {created.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })}
@@ -1022,7 +879,7 @@ const MessageBubble: React.FC<Props> = ({
               {(isUser || answer || diagnostic) && <CopyMessage
                 onCopy={() => onCopy(isUser ? message : { ...message, content: showReplyBody ? answer : diagnostic })}
               />}
-              {isUser && isLast && (
+              {isUser && isLast && !scheduled && !backgroundPrompt && (
                 <button type="button" className={styles.actionBtn} onClick={() => { setDraft(message.content); setIsEditing(true) }} disabled={isLoading} title="编辑消息" aria-label="编辑消息">
                   <AppIcon name="editMessage" size={16} />
                 </button>
@@ -1036,7 +893,7 @@ const MessageBubble: React.FC<Props> = ({
                 returnFocusTo={anchor} onClose={() => setAnchor(null)} items={items} />}
             </div>
           )}
-        </div>
+        </div>}
         {panel && <section className={styles.infoPanel} aria-label={panel} onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) { event.stopPropagation(); closePanel() }
         }}>

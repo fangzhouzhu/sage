@@ -193,6 +193,7 @@ export function failedReplyUpdate({ error, retryWithoutTools }: ChatErrorEvent):
 
 export function modelHistory(messages: Message[], ragContextId?: string) {
   const incomplete = (message: Message) => message.isStreaming || message.isStopped ||
+    (message.task && !message.content.trim()) ||
     (message.replyError && !message.content.trim());
   return messages
     .filter((message, index) => {

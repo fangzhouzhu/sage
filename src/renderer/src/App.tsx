@@ -1,3 +1,6 @@
+import type { Plan } from '../../shared/automation'
+import { scheduleTime } from './scheduleRequest'
+import { getTaskMessageContent, hasBoundChat, mergeTaskRuns, routeTask, runChatId, scheduleChatId } from './taskChat'
 import type { ConversationModel } from '../../shared/conversationModel'
 import { answerView } from '../../shared/answerView'
 import { UIHost, type UIRequest, type Surface, type Fields } from './components/OpenUISurface'
@@ -30,6 +33,7 @@ import KnowledgeBasePanel from './components/KnowledgeBase'
 import OutputCenter from './components/OutputCenter'
 import type { ActiveTask, MainView } from './components/Sidebar'
 import ExtensionCenter from './components/ExtensionCenter'
+import { TaskChat, TaskEditor } from './components/TaskControls'
 import TaskPanel from './components/TaskPanel'
 import WechatBotPanel from './components/WechatBotPanel'
 import WechatBotSettings from './components/WechatBotSettings'
@@ -119,32 +123,6 @@ function createPendingTaskSnapshot(taskId: string, prompt: string): Task {
     createdAt: now,
     updatedAt: now,
   }
-}
-
-function getTaskErrorSummary(task: Task): string {
-  const latestError = [...task.steps].reverse().find((step) => step.type === 'error')
-  return latestError?.content?.trim() || '任务执行失败，请查看步骤详情。'
-}
-
-function getTaskMessageContent(task: Task): string {
-  const result = task.result.trim()
-  if (result) return result
-
-  if (task.status === 'completed') {
-    return task.outputFiles.length > 0
-      ? '任务已完成，生成的文件可在下方任务卡片中直接打开。'
-      : '任务已完成。'
-  }
-
-  if (task.status === 'failed') return `任务失败：${getTaskErrorSummary(task)}`
-  if (task.status === 'cancelled') return '任务已取消，历史步骤已保留。'
-  if (task.status === 'paused') return '任务已暂停，可在当前消息中继续执行。'
-  if (task.status === 'blocked') return '任务因中断被阻塞，可继续执行或重新运行。'
-  if (task.status === 'waiting_for_approval' || task.status === 'waiting_for_input') {
-    return '任务正在等待处理。'
-  }
-
-  return '后台任务已创建，进度会持续同步到当前对话。'
 }
 
 type KnowledgeBase = {
@@ -519,9 +497,9 @@ const App: React.FC = () => {
   const [projectError, setProjectError] = useState('')
   useEffect(() => { window.electronAPI.projects.list().then(setProjects).catch(e => setProjectError(String(e))) }, [])
   const [activeKbId, setActiveKbId] = useState<string | null>(null)
-  const [activeTaskId, setActiveTaskId] = useState<string | null>(null)
+  const [taskDraft, setTaskDraft] = useState<string | null>(null)
+  const removedTasks = useRef(new Set<string>())
   const [activeTasks, setActiveTasks] = useState<ActiveTask[]>([])
-  const [taskJump, setTaskJump] = useState(0)
   const ragFilesRef = useRef<RagFileMeta[]>([])
   const streamingMsgIdRef = useRef<Record<string, string | null>>({})
   const tokenFrames = useRef(new Map<string, { frame: number; text: string }>())
@@ -684,6 +662,7 @@ const App: React.FC = () => {
 
   // 索引只有元数据，重复初始化会丢弃正在生成的消息。
   const indexInitialized = useRef(false)
+  const [indexReady, setIndexReady] = useState(false)
   useEffect(() => {
     if (indexInitialized.current) return
     let cancelled = false
@@ -700,6 +679,7 @@ const App: React.FC = () => {
 
       if (cancelled) return
       indexInitialized.current = true
+      setIndexReady(true)
       const convs: Conversation[] = metas.map((m) => ({
         ...m,
         messages: [],
@@ -767,6 +747,86 @@ const App: React.FC = () => {
     return () => window.clearInterval(timer)
   }, [persistConversation])
 
+  // An unopened conversation only contains its index entry. Read its saved
+  // history before appending, then reconcile with any newer in-memory edits.
+  const syncTaskChat = useCallback(async (id: string, runs: Task[], name?: string, target?: string) => {
+    const scheduleId = runs[0]?.scheduleId
+    const existing = currentConversations.current.find(c => c.id === id)
+    if (!existing && (!runs.length || runs.some(hasBoundChat))) throw new Error('原会话已删除。')
+    if (!runs.length) return id
+    const saved = existing && (!existing.loaded || existing.historyBefore)
+      ? await window.electronAPI.storage.load(id) as Message[] : undefined
+    const title = existing?.title || name ||
+      (scheduleId && (await window.electronAPI.automation.list().catch(() => [])).find(item => item.id === scheduleId)?.name) ||
+      runs[0].title
+    setConversations(prev => {
+      const current = prev.find(c => c.id === id)
+      if (existing && !current) return prev // deleted while reading
+      let base = current
+      if (current && saved && (!current.loaded || current.historyBefore)) {
+        const boundary = current.loaded ? saved.findIndex(m => m.id === current.historyBefore) : saved.length
+        if (boundary < 0) return prev
+        base = { ...current, loaded: true, historyBefore: undefined,
+          messages: [...saved.slice(0, boundary), ...current.messages] }
+      }
+      const next = mergeTaskRuns(base, id, title, runs.filter(task => !removedTasks.current.has(task.id)))
+      if (!next || next === base) return prev
+      void persistConversation(next)
+      return current ? prev.map(c => c.id === id ? next : c) : [next, ...prev]
+    })
+    if (!target) return id
+    return existing?.messages.find(m => m.task?.id === target)?.id ??
+      saved?.find(m => m.task?.id === target)?.id ?? (scheduleId ? 'schedule-' : 'task-') + 'result-' + target
+  }, [persistConversation])
+
+  // Deleting a task chat leaves its task running. Only an explicit open should
+  // restore the thread while further events for that run arrive.
+  const dismissedTaskChats = useRef(new Set<string>())
+  const [taskUpdates, setTaskUpdates] = useState(new Map<string, Task>())
+  const [initialRuns, setInitialRuns] = useState<Task[]>([])
+  useEffect(() => {
+    if (!indexReady || !initialRuns.length) return
+    // Reconcile a missed update after a reload without recreating deleted chats.
+    const index = new Map(currentConversations.current.map(c => [c.id, c.updatedAt]))
+    const chats = new Set(index.keys())
+    const missed = initialRuns.map(task => routeTask(task, chats)).filter(task => {
+      const saved = index.get(runChatId(task))
+      return saved === undefined ? (!task.scheduleId && !task.conversationId) || ['pending', 'running', 'waiting_for_approval', 'paused', 'waiting_for_input', 'blocked'].includes(task.status)
+        : task.updatedAt > saved
+    })
+    setInitialRuns([])
+    if (missed.length) setTaskUpdates(current => {
+      const next = new Map(current)
+      for (const task of missed) if (!next.has(task.id)) next.set(task.id, task)
+      return next
+    })
+  }, [indexReady, initialRuns])
+  useEffect(() => {
+    if (!indexReady || !taskUpdates.size) return
+    const chats = new Set(currentConversations.current.map(c => c.id))
+    const ready = [...taskUpdates.values()].filter(task => !loadingConversationIds.includes(runChatId(routeTask(task, chats))))
+    if (!ready.length) return
+    setTaskUpdates(previous => {
+      const remaining = new Map(previous)
+      for (const task of ready) if (remaining.get(task.id) === task) remaining.delete(task.id)
+      return remaining
+    })
+    const routed = ready.map(task => routeTask(task, chats))
+    for (const id of new Set(routed.map(runChatId))) {
+      const exists = chats.has(id)
+      if (!exists && dismissedTaskChats.current.has(id)) continue
+      const runs = routed.filter(task => runChatId(task) === id &&
+        (exists || !hasBoundChat(task)))
+      if (!runs.length) continue
+      void syncTaskChat(id, runs).catch(error => console.error('同步任务会话失败', error))
+      if (!runs.some(task => task.scheduleId || !['pending', 'running'].includes(task.status))) continue
+      if ((currentView !== 'chat' || id !== activeId) && id !== visibleSideId.current && !unreadConversationIdsRef.current.has(id)) {
+        unreadConversationIdsRef.current.add(id)
+        setUnreadConversationIds(prev => [...prev, id])
+      }
+    }
+  }, [indexReady, taskUpdates, loadingConversationIds, syncTaskChat, currentView, activeId])
+
   useEffect(() => {
     let disposed = false
     const active = new Map<string, ActiveTask>()
@@ -779,8 +839,9 @@ const App: React.FC = () => {
       active.set(id, { id, title, status, scheduleId })
       return true
     }
-    void window.electronAPI.task.list().then(tasks => {
+    void window.electronAPI.task.list(true).then(tasks => {
       if (disposed) return
+      setInitialRuns(tasks.filter(task => !updates.has(task.id)))
       for (const task of tasks) if (!updates.has(task.id)) update(task)
       setActiveTasks([...active.values()])
     }).catch(error => console.error('加载活动任务失败', error)).finally(() => {
@@ -788,42 +849,15 @@ const App: React.FC = () => {
       loading = false
     })
     const remove = window.electronAPI.task.onUpdate((task) => {
+      if (removedTasks.current.has(task.id)) return
       if (loading) updates.add(task.id)
       if (update(task)) setActiveTasks([...active.values()])
-
-      setConversations((prev) => {
-        const changedConversations: Conversation[] = []
-        const updated = prev.map((conv) => {
-          let touched = false
-          const nextMessages = conv.messages.map((message) => {
-            if (message.task?.id !== task.id) return message
-            touched = true
-            return {
-              ...message,
-              task,
-              answerView: task.answerView ?? message.answerView,
-              content: getTaskMessageContent(task),
-              modelInfo: message.modelInfo ?? TASK_MODEL_INFO,
-            }
-          })
-
-          if (!touched) return conv
-
-          const nextConversation = {
-            ...conv,
-            messages: nextMessages,
-            updatedAt: Date.now(),
-          }
-          changedConversations.push(nextConversation)
-          return nextConversation
-        })
-
-        changedConversations.forEach(conversation => void persistConversation(conversation))
-        return updated
-      })
+      if (task.scheduleId || task.conversationId) {
+        setTaskUpdates(previous => new Map(previous).set(task.id, task))
+      }
     })
     return () => { disposed = true; remove() }
-  }, [persistConversation])
+  }, [])
 
   useEffect(() => {
     const removeRagStatus = window.electronAPI.rag.onStatus((data) => {
@@ -957,6 +991,36 @@ const App: React.FC = () => {
     setCurrentView('chat')
   }, [activeId, resetAttachments])
 
+  async function openTask(id: string) {
+    try {
+      const latest = await window.electronAPI.task.get(id)
+      if (!latest) throw new Error('找不到任务记录。')
+      const task = routeTask(latest, new Set(currentConversations.current.map(c => c.id)), true)
+      const chatId = runChatId(task)
+      const messageId = await syncTaskChat(chatId, [task], undefined, id)
+      dismissedTaskChats.current.delete(chatId)
+      handleSelect(chatId)
+      setSearchJump({ messageId, requestId: Date.now() })
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : '无法打开任务，请重试。')
+    }
+  }
+
+  async function removeTask(id: string) {
+    if (!await window.electronAPI.task.delete(id)) return false
+    removedTasks.current.add(id)
+    setActiveTasks(current => current.filter(task => task.id !== id))
+    setConversations(current => current.map(conv => {
+      if (!conv.messages.some(message => message.task?.id === id)) return conv
+      const messages = conv.messages.map(message => message.task?.id === id
+        ? { ...message, task: undefined, content: message.task.result || '任务记录已删除。' } : message)
+      const next = { ...conv, messages }
+      void persistConversation(next)
+      return next
+    }))
+    return true
+  }
+
   // 删除对话
   const handleDelete = useCallback(
     async (id: string) => {
@@ -966,6 +1030,7 @@ const App: React.FC = () => {
         window.alert(`删除对话失败，记录已保留：${error instanceof Error ? error.message : '请重试'}`)
         return
       }
+      if (id.startsWith('task-')) dismissedTaskChats.current.add(id)
       savedSnapshots.current.delete(id)
       pendingConversationSaves.current.delete(id)
       setConversationSaveErrors(prev => { const next = { ...prev }; delete next[id]; return next })
@@ -1841,7 +1906,9 @@ const App: React.FC = () => {
       attachments: ImageAttachment[] = [],
       documentAttachments: RagFileMeta[] = [],
       skillId?: string,
-      sideTarget?: Conversation
+      sideTarget?: Conversation,
+      schedule?: Plan,
+      background?: { selection?: ConversationModel }
     ) => {
       if (!sideTarget && isRagProcessing) return
 
@@ -1870,12 +1937,49 @@ const App: React.FC = () => {
 
       if (!convId || !targetConv?.loaded) return
 
+      if (schedule) {
+        markConversationLoading(convId)
+        const user = createMessage('user', text)
+        // A previous scheduled run may have finished while confirmation was open.
+        const source = currentConversations.current.find(c => c.id === convId) ?? targetConv
+        const pending = {
+          ...source, title: source.messages.length ? source.title : schedule.name,
+          messages: [...source.messages, user], updatedAt: Date.now(),
+        }
+        setConversations(prev => prev.map(c => c.id === convId ? pending : c))
+        let reply: Message
+        try {
+          // Commit the destination before arming a plan, including in a new chat.
+          await persistConversation(pending)
+          const [item] = await window.electronAPI.automation.change({
+            action: 'save', plan: schedule, conversationId: convId,
+          })
+          const next = new Date(item.next).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hour12: false })
+          reply = createMessage('assistant', '已创建定时任务「' + item.name + '」。' + scheduleTime(item) +
+            '（本机时间）执行，结果发回本会话。\n\n下次运行：' + next + '。请保持 Sage 运行，可最小化到托盘。可在「定时任务」编辑或暂停。')
+        } catch (error) {
+          reply = {
+            ...createMessage('assistant', '定时任务创建失败：' + (error instanceof Error ? error.message : '请重试')),
+            isError: true,
+          }
+        } finally {
+          clearConversationLoading(convId)
+        }
+        setConversations(prev => prev.map(c => {
+          if (c.id !== convId) return c
+          const updated = { ...c, messages: [...c.messages, reply], updatedAt: Date.now() }
+          void persistConversation(updated)
+          return updated
+        }))
+        return !reply.isError
+      }
+
       const knowledge = buildKnowledgeOptions(agents.find(agent => agent.id === targetConv.agentProfileId))
-      if (!sideTarget && shouldStartBackgroundTask(text, {
+      if (!sideTarget && (background || shouldStartBackgroundTask(text, {
         projectId: targetConv.projectId,
         hasAttachments: Boolean(attachments.length || documentAttachments.length || ragFilesRef.current.length),
         hasKnowledge: Boolean(targetConv.knowledgeBaseId || knowledge.ragOnly || knowledge.kbIds?.length),
-      })) {
+      }))) {
         markConversationLoading(convId)
         const userMsg = createMessage('user', text, attachments, documentAttachments)
         const isFirstMsg = targetConv.messages.length === 0
@@ -1883,13 +1987,17 @@ const App: React.FC = () => {
 
         const taskStartedAt = Date.now()
         try {
-          await persistConversation({ ...targetConv, title: newTitle, messages: [...targetConv.messages, userMsg] })
-        if (!attachments.length && !documentAttachments.length && !skillId &&
-            (targetConv.modelSelection??defaultConversationModel(modelConfig))?.provider==='ollama')
-          markAuthored(userMsg.id)
-          const taskId = await window.electronAPI.task.create(text, targetConv.agentProfileId, 'chat', convId)
-          const task = (await window.electronAPI.task.get(taskId)) ?? createPendingTaskSnapshot(taskId, text)
-          setActiveTaskId(taskId)
+          // The manual form retains its draft if submission fails. Persist only
+          // its destination until creation succeeds, avoiding a phantom prompt.
+          await persistConversation(background ? targetConv :
+            { ...targetConv, title: newTitle, messages: [...targetConv.messages, userMsg] })
+          if (!attachments.length && !documentAttachments.length && !skillId &&
+              (background?.selection ?? targetConv.modelSelection ?? defaultConversationModel(modelConfig))?.provider === 'ollama')
+            markAuthored(userMsg.id)
+          const taskId = await window.electronAPI.task.create(text, targetConv.agentProfileId, 'chat', convId, background?.selection)
+          // A failed snapshot read must not prompt the user to submit a second run.
+          const task = (await window.electronAPI.task.get(taskId).catch(() => null)) ??
+            { ...createPendingTaskSnapshot(taskId, text), conversationId: convId, updatedAt: taskStartedAt }
           const taskMessage: Message = {
             id: uuidv4(),
             createdAt: Date.now(),
@@ -1912,6 +2020,7 @@ const App: React.FC = () => {
           persistConversation(updatedConversation)
           if (isFirstMsg) void summarizeTitle(convId, userMsg)
         } catch (error) {
+          if (background) throw error
           const errorText = error instanceof Error ? error.message : '任务创建失败'
           const errorMessage: Message = {
             id: uuidv4(),
@@ -1937,7 +2046,7 @@ const App: React.FC = () => {
           clearConversationLoading(convId)
         }
 
-        return
+        return true
       }
 
       const currentRagFiles = sideTarget ? [] : ragFilesRef.current
@@ -2236,7 +2345,7 @@ const App: React.FC = () => {
     setConversations(prev => prev.map(c => c.id === updated.id ? updated : c))
     void persistConversation(updated, true).catch(() => {})
   }
-  const sendSide = (text: string, images: ImageAttachment[], documents: RagFileMeta[], skillId?: string) => {
+  const sendSide = (text: string, images: ImageAttachment[], documents: RagFileMeta[], skillId?: string, schedule?: Plan) => {
     if (!side || isConversationLoading(side.id)) return
     const target = sideConversation ?? {
       ...createConversation(activeConversation?.agentProfileId ?? null),
@@ -2248,13 +2357,26 @@ const App: React.FC = () => {
       setConversations(prev => [target, ...prev])
       updateSide({ ...side, id: target.id })
     }
-    void handleSend(text, images, documents, skillId, target)
+    return handleSend(text, images, documents, skillId, target, schedule)
   }
   const quoteSelection = (text: string, inSide: boolean) => {
     if (inSide) openSide(text)
     else appendBlockDraft(text, true)
   }
   const composerOptions = (selection: ConversationModel | undefined, choose: (model: ConversationModel) => void) => ({
+    onSchedule: async (text: string, plan: Plan, inSide: boolean) => {
+      const accepted = await confirm({
+        title: '创建定时任务？',
+        message: scheduleTime(plan) + '（本机时间）\n' + plan.prompt,
+        description: '结果将发回当前会话。任务只使用以上要求，不附带聊天历史或项目文件。使用' +
+          (selection?.model || '全局模型') + '及任务权限，可能联网。请保持 Sage 运行。',
+        confirmText: '创建并启用', cancelText: '返回修改',
+      })
+      if (!accepted) return false
+      const requested = { ...plan, modelSelection: selection }
+      return Boolean(await (inSide ? sendSide(text, [], [], undefined, requested)
+        : handleSend(text, [], [], undefined, undefined, requested)))
+    },
     projects, selectedProjectId: activeProjectId, localModels: selectableModels,
     onlineModelCandidates, skills: draftSkills,
     modelConfig, modelSelection: selection,
@@ -2340,6 +2462,8 @@ const App: React.FC = () => {
         knowledgeState={settingsLoading.knowledge ? 'loading' : settingsLoadErrors.knowledge ? 'error' : 'ready'}
         onRetryKnowledge={() => void refreshModelConfig('knowledge')}
         projectMode={Boolean(activeProject)}
+        onBackgroundTask={activeProjectId || (activeConversation ? activeConversation.knowledgeBaseId : pendingKnowledgeBaseId)
+          ? undefined : () => setTaskDraft(composerDraft.getSnapshot().input)}
         onSend={handleSend}
         onAbort={handleAbort}
         isLoading={activeIsLoading}
@@ -2357,6 +2481,13 @@ const App: React.FC = () => {
 
   return (
     <div className={styles.app}>
+      {taskDraft !== null && <TaskEditor source={{ modelConfig, localModels: selectableModels }}
+        initial={{ goal: taskDraft, selection: selectedModel }} close={() => setTaskDraft(null)}
+        start={async (goal, selection) => {
+          if (!await handleSend(goal, [], [], undefined, undefined, undefined, { selection }))
+            throw new Error('当前会话正忙，请稍后重试。')
+          composerDraft.update(draft => draft.input === taskDraft ? { ...draft, input: '' } : draft)
+        }}/>}
       {Object.keys(conversationSaveErrors).length > 0 && <div role="alert" style={{ position: 'fixed', top: 42, left: '25%', right: 24, zIndex: 10000, padding: 12, background: 'var(--ui-surface-warning)', border: '1px solid var(--ui-color-warning)', borderRadius: 8 }}>
         <strong>有 {Object.keys(conversationSaveErrors).length} 个对话尚未保存，请暂勿退出。</strong>
         <span> {Object.values(conversationSaveErrors)[0]} </span>
@@ -2415,11 +2546,7 @@ const App: React.FC = () => {
         currentView={currentView}
         onViewChange={setCurrentView}
         activeTasks={activeTasks}
-        onOpenTask={id => {
-          setActiveTaskId(id)
-          setTaskJump(value => value + 1)
-          setCurrentView('task')
-        }}
+        onOpenTask={openTask}
         streamingConversationIds={loadingConversationIds}
         unreadConversationIds={unreadConversationIds}
       />}
@@ -2429,7 +2556,7 @@ const App: React.FC = () => {
             handleNew()
             composerDraft.update(draft => draft.input ? draft : { ...draft, input: '请帮我创建一份' })
           }} openSource={item => {
-            if (item.taskId) { setActiveTaskId(item.taskId); setCurrentView('task') }
+            if (item.taskId) return void openTask(item.taskId)
             if (item.conversationId && item.messageId) {
               handleSelect(item.conversationId)
               setSearchJump({ messageId: item.messageId, requestId: Date.now() })
@@ -2442,10 +2569,11 @@ const App: React.FC = () => {
         ) : currentView === 'task' ? (
           <TaskPanel
             source={{ modelConfig, localModels: selectableModels }}
-            approvals={approvals}
-            selectedTaskId={activeTaskId}
-            taskJump={taskJump}
-            onSelectedTaskIdChange={setActiveTaskId}
+            openRun={task => void openTask(task.id)}
+            openScheduleChat={async (item, runs) => {
+              const id = await syncTaskChat(item.conversationId ?? scheduleChatId(item.id), runs, item.name)
+              handleSelect(id)
+            }}
           />
         ) : currentView === 'wechat' ? (
           <WechatBotPanel onOpenSettings={() => handleOpenSettings('wechat')} />
@@ -2705,6 +2833,7 @@ const App: React.FC = () => {
             </div>
           </div>
         ) : (
+          <TaskChat.Provider value={{ source: { modelConfig, localModels: selectableModels }, approvals, remove: removeTask }}>
           <UIHost.Provider value={uiHost}>
           <DraftAction.Provider value={chatLoading ? null : appendBlockDraft}>
           <div className={desk.split}>
@@ -2751,6 +2880,7 @@ const App: React.FC = () => {
           </div>
           </DraftAction.Provider>
           </UIHost.Provider>
+          </TaskChat.Provider>
         )}
       </div>
     </div>

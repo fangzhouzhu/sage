@@ -71,18 +71,17 @@ async function check(url, output, automationOnly) {
   async function checkAutomation() {
     await click('侧栏测试')
     if (automationOnly) await js('document.querySelector("#app-sidebar").parentElement.previousElementSibling.hidden=true')
-    assert.ok(await js('!!document.querySelector("#app-sidebar [aria-label=任务中心] + [aria-label=资料空间]")'))
+    assert.ok(await js('!!document.querySelector("#app-sidebar [aria-label=定时任务] + [aria-label=资料空间]")'))
     await js('window.failHistoryOnce=true')
     await js("document.documentElement.style.setProperty('--appearance-accent','light-dark(#126851,#71d7b4)')")
-    await click('任务中心')
-    await checkForeground('aside[aria-label=任务列表] h2', '#app-sidebar [aria-label=资料空间]',
-      '[aria-label=任务中心视图] button:not([aria-current])', '[aria-label=筛选任务] button[aria-pressed=false]', 'input[aria-label=搜索任务]')
-    await click('定时计划')
+    await click('定时任务')
+    await checkForeground('aside[aria-label=计划列表] h2', '#app-sidebar [aria-label=资料空间]',
+      '[aria-label=筛选计划] button[aria-pressed=false]', 'input[aria-label=搜索计划]')
+    assert.ok(await js('!document.querySelector("[aria-label=搜索任务]")'))
     assert.ok(await js('document.querySelector("main").innerText.includes("无法读取完整执行记录")'))
     await click('重试')
     assert.ok(await js('!document.querySelector("main [role=alert]")'))
     assert.ok(await js('document.querySelector("main").innerText.includes("还没有计划")'))
-    await click('新建')
     await click('新建计划')
     await input('计划名称', '周报')
     await input('任务要求', '生成工作总结')
@@ -113,13 +112,8 @@ async function check(url, output, automationOnly) {
     await click('查看结果')
     await capture('scheduled-task')
     assert.equal(await js('window.historyTask'), 'new')
-    assert.ok(await js('document.querySelector("main article").innerText.includes("周报正文")'))
-    await js('document.querySelector("main header + button").click()')
-    await settle()
     await click('查看记录')
     assert.equal(await js('window.historyTask'), 'old')
-    assert.ok(await js('!!document.querySelector("[aria-label=执行时间线]")'))
-    await click('定时计划')
     await js('window.pushRun=(status,result)=>window.taskUpdate({id:"new",title:"工作总结",prompt:"生成工作总结",scheduleId:"one",steps:[],outputFiles:[],createdAt:Date.now(),updatedAt:Date.now(),status,result,workflow:{failure:{message:"连接测试失败"}}});void 0')
     await js('window.pushRun("failed","")')
     await settle()
@@ -243,12 +237,11 @@ async function check(url, output, automationOnly) {
     await moveTo(badge)
     assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'搜索计划')
     assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] button"),b=>b.textContent)'),['周报进行中','较早记录排队中'])
-    assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] [role=img]"),icon=>icon.getAttribute("aria-label"))'), ['定时任务','普通任务'])
+    assert.deepEqual(await js('Array.from(document.querySelectorAll("[aria-label=活动任务] [role=img]"),icon=>icon.getAttribute("aria-label"))'), ['定时任务','后台任务'])
     await moveTo('[aria-label=活动任务] button:last-child')
     await wait(300)
     await click('较早记录排队中')
-    assert.equal(await js('document.querySelector("main h1").title'),'较早记录')
-    await click('定时计划')
+    assert.equal(await js('window.openedTask'),'old')
     await js(`document.querySelector('${badge}').click()`)
     await settle()
     assert.equal(await js('document.activeElement.textContent'),'周报进行中')
@@ -264,7 +257,7 @@ async function check(url, output, automationOnly) {
     await settle()
     assert.equal(await js('document.activeElement.textContent'),'工作总结待审批')
     await click('工作总结待审批')
-    assert.ok(await js('document.querySelector("main h1").title.startsWith("工作总结")'))
+    assert.equal(await js('window.openedTask'),'new')
     await js("window.setActiveTasks(Array.from({length:18},(_,i)=>({id:String(i),title:i?'同名长任务'.repeat(12):'短任务',scheduleId:i===0?'one':undefined,status:'pending'})))")
     for (const [width, theme] of [[1000,'light'], [640,'dark']]) {
       win.setContentSize(width,600)
@@ -380,7 +373,7 @@ async function check(url, output, automationOnly) {
   await input('编辑副本','修订成果')
   await click('保存为新版本')
   assert.ok(await js('document.body.innerText.includes("修订成果") && document.body.innerText.includes("已保存副本")'))
-  await click('查看任务')
+  await click('定位对话')
     assert.equal(await js('window.opened.taskId'), 'one')
     await js('window.electronAPI.automation.outputs = async () => { throw new Error("资料加载失败") }; void 0')
     await click('刷新资料')
@@ -1077,8 +1070,6 @@ try {
     function Demo(){
       const [tab,set]=React.useState('工作区')
       const [view,setView]=React.useState('chat')
-      const [jump,setJump]=React.useState(0)
-      const [selected,setSelected]=React.useState(null)
       const [active,setActive]=React.useState([{id:'new',title:'工作总结',status:'running'}])
       window.setActiveTasks=setActive
       const [collapsed,setCollapsed]=React.useState(false)
@@ -1094,8 +1085,8 @@ try {
         {(tab==='工作区' || tab==='无项目工作区' || tab==='文件预览测试') && <div className={desk.split}><div className={desk.chat} data-workbench-chat/><Workbench key={tab} project={tab==='工作区' ? {id:'one',name:'示例',root:${JSON.stringify(output)},createdAt:0} : null} preview={tab==='文件预览测试' ? {filePath:${JSON.stringify(previewFile)},requestId:1} : null} messages={edits} busy={false} onClose={()=>set('已收起')} /></div>}
         {tab==='插件' && <ExtensionCenter onSkillsSaved={skills=>window.composerSkills=skills}/>}
         {tab==='侧栏测试' && <div style={{display:'flex',flex:1,minHeight:0}}>
-          <Sidebar collapsed={collapsed} activeTasks={active} onOpenTask={id=>{setSelected(id);setJump(n=>n+1);setView('task')}} projects={[]} conversations={[]} currentView={view} onViewChange={setView} />
-          {view==='task' && <TaskPanel source={{modelConfig:{agent:{provider:'ollama',model:'local-test'},onlineProfiles:[{id:'cloud',name:'测试服务',provider:'OpenAI',models:['test-model'],baseUrl:''}]},localModels:['local-test']}} taskJump={jump} selectedTaskId={selected} onSelectedTaskIdChange={id=>{setSelected(id);window.historyTask=id}}/>}
+          <Sidebar collapsed={collapsed} activeTasks={active} onOpenTask={id=>{window.openedTask=id}} projects={[]} conversations={[]} currentView={view} onViewChange={setView} />
+          {view==='task' && <TaskPanel source={{modelConfig:{agent:{provider:'ollama',model:'local-test'},onlineProfiles:[{id:'cloud',name:'测试服务',provider:'OpenAI',models:['test-model'],baseUrl:''}]},localModels:['local-test']}} openRun={task=>{window.historyTask=task.id}}/>}
           {view==='outputs' && <OutputCenter onCreate={()=>window.created=true} openSource={value=>window.opened=value}/>}
         </div>}
         {tab==='成果' && <OutputCenter onCreate={()=>window.created=true} openSource={value=>window.opened=value}/>}

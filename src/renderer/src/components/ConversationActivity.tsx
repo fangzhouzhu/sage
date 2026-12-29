@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import type { CodeChange } from '../../../preload'
+import { taskOutcome } from '../taskOutcome'
+import type { CodeChange, Task } from '../../../preload'
 import { stripPrivateReasoning } from '../../../shared/assistantText'
 import type { Message } from '../types/conversation'
 import {
@@ -20,7 +21,6 @@ type Props = {
   request?: Message
   projectMode: boolean
   awaitingApproval?: boolean
-  children?: React.ReactNode
 }
 
 const toolLabels: Record<string, string> = {
@@ -222,20 +222,53 @@ function Elapsed({ start }: { start: number }) {
   return <span>已用时 {elapsedLabel(Math.max(0, now - start))}</span>
 }
 
+function TaskProgress({ task, duration, expanded }: { task: Task; duration?: number; expanded: boolean }) {
+  const running = task.status === 'running'
+  const labels = {
+    pending: '等待执行', running: expanded ? '执行中' : task.steps.at(-1)?.label || '执行中',
+    paused: '已暂停', blocked: '执行中断', waiting_for_approval: '等待审批',
+    waiting_for_input: '等待补充信息', failed: '执行失败', cancelled: '已取消', completed: '',
+  }
+  const status = taskOutcome(task) ?? labels[task.status]
+  const tone = task.status === 'failed' ? styles.failure : task.status === 'blocked' ? styles.partial : ''
+  return <>
+    {status && <span role="status" className={`${styles.status} ${tone}`}>{status}</span>}
+    {running && <Elapsed start={task.attempts?.at(-1)?.startedAt ?? task.createdAt} />}
+    {!running && duration !== undefined && <span>用时 {elapsedLabel(duration)}</span>}
+    {!status && duration === undefined && task.steps.length > 0 && <span>过程记录</span>}
+  </>
+}
+
+function TaskSteps({ task }: { task: Task }) {
+  return task.steps.map(step => {
+    const detail = step.content && stripPrivateReasoning(step.content)
+    const label = <span className={`${styles.label} ${step.type === 'error' ? styles.failure : ''}`} title={step.label}>{step.label}</span>
+    if (!detail || (step.type === 'output' && detail === task.result)) {
+      return <div key={step.id} className={styles.tool}>{label}</div>
+    }
+    return <details key={step.id} className={styles.action}>
+      <summary>{label}<AppIcon name="chevronRight" size={13} /></summary>
+      <pre className={styles.output} tabIndex={0}>{detail}</pre>
+    </details>
+  })
+}
+
 export default function ConversationActivity(props: Props) {
-  const { message, activity, duration, onPreviewFile, projectMode, children } = props
+  const { message, activity, duration, onPreviewFile, projectMode } = props
+  const task = message.task
   const { model, modelResult, items } = activity
   const streaming = Boolean(message.isStreaming)
+  const live = streaming || task?.status === 'running' || task?.status === 'pending'
   const panel = React.useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
   React.useLayoutEffect(() => {
     // Move focus out of the timeline before the finished reply unmounts it.
-    if (!streaming && panel.current?.contains(document.activeElement)) {
+    if (!live && panel.current?.contains(document.activeElement)) {
       panel.current.querySelector('summary')?.focus({ preventScroll: true })
     }
     setOpen(false)
-  }, [streaming])
-  const hasDetails = Boolean(children || items.length)
+  }, [live])
+  const hasDetails = Boolean(task?.steps.length || items.length)
   const expanded = hasDetails && open
   const { rows, runs } = groupSteps(streaming || expanded ? items : [], streaming)
   const outcome = !streaming && !message.isError && !message.isStopped && modelResult
@@ -244,11 +277,11 @@ export default function ConversationActivity(props: Props) {
     {streaming && <span className={styles.status} role="status">{props.awaitingApproval ? '等待你审批' : runningStatus(props, rows)}</span>}
     {streaming && message.createdAt != null && <Elapsed start={message.createdAt} />}
     {outcome === 'partial' && (expanded || !hasDetails) && <span className={styles.partial}>部分完成</span>}
-    {children && <span>任务记录</span>}
-    {!children && hasDetails && !streaming && <span>{duration === undefined ? '过程记录' : '用时 ' + elapsedLabel(duration)}</span>}
+    {task && <TaskProgress task={task} duration={duration} expanded={expanded} />}
+    {!task && hasDetails && !streaming && <span>{duration === undefined ? '过程记录' : '用时 ' + elapsedLabel(duration)}</span>}
   </>
   if (!hasDetails) {
-    if (!streaming && outcome !== 'partial') return null
+    if (!streaming && outcome !== 'partial' && (!task || (task.status === 'completed' && duration === undefined && !taskOutcome(task)))) return null
     return <div className={styles.heading}>{heading}</div>
   }
   return <details ref={panel} className={styles.activity} open={expanded} aria-label="回答过程" onKeyDown={event => {
@@ -267,7 +300,8 @@ export default function ConversationActivity(props: Props) {
       {heading}
       <AppIcon name="chevronRight" size={14} className={styles.toggle} />
     </summary>
-    {expanded && (children ?? <div className={styles.timeline} role="group" aria-label="执行过程">
+    {expanded && <div className={styles.timeline} role="group" aria-label="执行过程">
+      {task && <TaskSteps task={task} />}
       {rows.map(row => {
         if ('note' in row) return <div key={'note-' + row.index} className={styles.note}><StableMarkdown text={row.note} /></div>
         if ('operation' in row) return <ToolRow key={row.index} operation={row.operation} result={row.result} />
@@ -281,6 +315,6 @@ export default function ConversationActivity(props: Props) {
         {!!model?.filesRead && <span>已读 {model.filesRead} 个文件</span>}
         {!!model?.reusedReads && <span>复用 {model.reusedReads} 次</span>}
       </div>}
-    </div>)}
+    </div>}
   </details>
 }

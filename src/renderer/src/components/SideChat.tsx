@@ -23,7 +23,7 @@ export default function SideChat({ session, conversation, busy, composer, onQuot
   session: SideSession
   conversation?: Conversation
   busy: boolean
-  composer: Pick<React.ComponentProps<typeof ChatComposer>, 'onSend' | 'projects' | 'selectedProjectId' |
+  composer: Pick<React.ComponentProps<typeof ChatComposer>, 'onSend' | 'onSchedule' | 'projects' | 'selectedProjectId' |
     'modelConfig' | 'modelSelection' | 'localModels' | 'onlineModelCandidates' | 'skills' | 'onUpdateRoute' |
     'onApplyOnlineProfile' | 'onUpdateModelThinking'>
   onQuote: (quote: string, side: boolean) => void

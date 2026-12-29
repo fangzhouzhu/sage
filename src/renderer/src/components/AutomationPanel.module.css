@@ -34,6 +34,8 @@
 .page th { background:var(--ui-surface-card-soft); font-weight:500; }
 .page td { border-bottom:1px solid var(--ui-border); }
 .link { background:none; border:0; color:var(--ui-color-accent); width:fit-content; gap:4px; }
+.chatEntry { display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; color:var(--ui-color-secondary); }
+.chatEntry .link { min-height:28px; }
 .link:hover { text-decoration:underline; }
 .note { margin-top:auto; font-size:12px; }
 @container (max-width:440px) {

@@ -6,7 +6,7 @@ const plan = { name: '报告', prompt: '生成本周报告', time: '09:00', freq
 const start = +new Date(2026, 11, 14, 8, 55)
 const due = +new Date(2026, 11, 14, 9, 0)
 function fixture() {
-  let rows = [], writesBlocked = false
+  let rows = [], writesBlocked = false, deleted = false
   const tasks = []
   const load = createTsLoader({
     electron: { app: { getPath: () => '.' } },
@@ -18,18 +18,18 @@ function fixture() {
         rows = JSON.parse(data)
       }
     },
-    '../storage': { isRestorePending: () => false },
+    '../storage': { isRestorePending: () => false, getConversationMeta: id => !deleted && id === 'chat-a' },
     '../taskRunner': {
       listTasks:()=>tasks,
       hasScheduleInProgress: id => tasks.some(t => t.scheduleId === id && !['completed','failed','cancelled'].includes(t.status)),
-      createAndRunTask: (prompt, _, scheduleId, scope, modelSelection) => {
+      createAndRunTask: (prompt, _, scheduleId, scope, modelSelection, scheduleConversationId) => {
         const id = String(tasks.length + 1)
-        tasks.push({ prompt, id, status: 'pending', scheduleId, modelSelection })
+        tasks.push({ prompt, id, status: 'pending', scheduleId, modelSelection, scheduleConversationId })
         return id
       }
     }
   })
-  return { ...load('src/main/runtime/automation.ts'), tasks, block: () => { writesBlocked = true } }
+  return { ...load('src/main/runtime/automation.ts'), tasks, deleteChat: () => { deleted = true }, block: () => { writesBlocked = true } }
 }
 
 test('local recurrence advances across exact boundaries, weeks and years', () => {
@@ -158,4 +158,39 @@ test('local conditions deduplicate across scans, pause on limit and never create
   assert.equal(scan(due+5).hits,2)
   assert.equal(api.tasks.length,1)
   assert.throws(()=>api.validatePlan({...plan,watch:{...watch,limit:0}}))
+})
+
+test('Chinese recurring instructions parse local times and omit the delivery clause', () => {
+  const { parseScheduleRequest: parse } = createTsLoader()('src/renderer/src/scheduleRequest.ts')
+  const example = parse('每天上午10点帮我汇总AI和机器人相关的信息，后续执行结果就发到当前会话中')
+  assert.equal(example.prompt, '汇总AI和机器人相关的信息')
+  assert.equal(example.time, '10:00')
+  assert.equal(example.frequency, 'daily')
+  assert.equal(parse('请帮我创建一个定时任务：每周一上午九点半整理本周计划').weekday, 1)
+  assert.equal(parse('每周一上午九点半整理本周计划').time, '09:30')
+  assert.equal(parse('每周日下午三点十五分提醒我开会').time, '15:15')
+  assert.equal(parse('每日 18:05 汇总新闻').time, '18:05')
+  assert.equal(parse('每小时整点检查新闻').frequency, 'hourly')
+  for (const text of ['怎么每天上午10点帮我汇总新闻', '每天10点汇总新闻吗？', '不要每天10点提醒我', '每天25点汇总新闻',
+    '每天12:90提醒我', '每周一上午九点', '每天9点和10点提醒我', '每小时多少公里', '每天上午10点上班，晚上下班']) {
+    assert.equal(parse(text), undefined, text)
+  }
+})
+
+test('chat schedule keeps its destination across edits, avoids duplicates and stops on deletion', () => {
+  const api = fixture()
+  const create = { action: 'save', plan, conversationId: 'chat-a' }
+  assert.throws(() => api.updateSchedule({ ...create, conversationId: 'missing' }, start), /发起会话/)
+  const [item] = api.updateSchedule(create, start)
+  assert.throws(() => api.updateSchedule(create, start), /已有相同/)
+  api.updateSchedule({ action: 'save', id: item.id, plan: { ...plan, name: '周报' } }, start)
+  api.dispatchDue(due)
+  assert.equal(api.tasks.length, 1)
+  assert.equal(api.tasks[0].scheduleConversationId, 'chat-a')
+  api.tasks[0].status = 'completed'
+  api.deleteChat()
+  api.dispatchDue(api.listSchedules()[0].next)
+  assert.equal(api.tasks.length, 1)
+  assert.equal(api.listSchedules()[0].enabled, false)
+  assert.match(api.listSchedules()[0].issue, /原会话已删除/)
 })

@@ -478,6 +478,8 @@ export function closeConversationStore() {
 export function searchMessages(terms: string[]) { return conversations().search(terms); }
 export function listConversations() { return conversations().list(); }
 export function firstUserText(id: string) { return conversations().firstUserText(id); }
+export function taskConversationLinks() { return conversations().taskConversations(); }
+export function findTaskConversation(taskId: string) { return conversations().taskConversation(taskId); }
 export function getConversationMeta(id: string) { return conversations().meta(id); }
 export function projectRunStore(id: string) { return conversations().projectRun(id); }
 export function loadConversation(id: string) { return conversations().load(id); }

@@ -214,6 +214,21 @@ export class ConversationStore {
     return row ? decode<ConvMeta>(row) : null
   }
 
+  // Older chat tasks stored the association only inside the assistant message.
+  taskConversations() {
+    const rows = this.db.prepare(`SELECT chat, json_extract(payload, '$.task.id') AS id FROM messages
+      WHERE instr(payload, '"task"') > 0 AND json_extract(payload, '$.role') = 'assistant'
+      AND json_type(payload, '$.task.id') = 'text'`).all() as { chat: string; id: string }[]
+    return new Map(rows.map(row => [row.id, row.chat]))
+  }
+
+  taskConversation(taskId: string) {
+    const row = this.db.prepare(`SELECT chat FROM messages
+      WHERE instr(payload, ?) > 0 AND json_extract(payload, '$.task.id') = ?
+        AND json_extract(payload, '$.role') = 'assistant' LIMIT 1`).get(taskId, taskId) as { chat: string } | undefined
+    return row?.chat
+  }
+
   firstUserText(id: string) {
     checkId(id)
     const row = this.db.prepare(`SELECT json_extract(payload, '$.content') AS content

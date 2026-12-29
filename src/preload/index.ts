@@ -240,6 +240,9 @@ export type Task = {
   draftModelSelection?: import('../shared/conversationModel').ConversationModel | null;
   answerView?: import('../shared/answerView').AnswerView;
   scheduleId?: string;
+  scheduleConversationId?: string;
+  agentProfileId?: string | null;
+  conversationId?: string;
   persistenceError?: string;
   id: string;
   title: string;
@@ -861,7 +864,7 @@ const api = {
     retrySave: (): Promise<void> => ipcRenderer.invoke('task:retry-save'),
     create: (prompt: string, agentProfileId?: string | null, source?: 'chat', conversationId?: string, selection?: import('../shared/conversationModel').ConversationModel): Promise<string> =>
       ipcRenderer.invoke("task:create", prompt, agentProfileId, source, conversationId, selection),
-    list: (): Promise<Task[]> => ipcRenderer.invoke("task:list"),
+    list: (forChat?: boolean): Promise<Task[]> => ipcRenderer.invoke("task:list", forChat),
     get: (id: string): Promise<Task | null> =>
       ipcRenderer.invoke("task:get", id),
     cancel: (id: string): Promise<boolean> =>

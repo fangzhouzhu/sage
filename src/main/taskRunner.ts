@@ -45,7 +45,7 @@ import { taskModelReference, type ConversationModel } from '../shared/conversati
 import { withConversationModel, getAgentProvider, getAgentModel, getModelSettingsSnapshot } from "./agent";
 import { isRestorePending } from './storage';
 import { isShutdownPending } from './runtime/shutdown';
-import { getAgentProfile } from './storage';
+import { findTaskConversation, taskConversationLinks, getAgentProfile } from './storage';
 import { withToolPermissions, filterAllowedTools, describeAllowedTools } from './runtime/toolPermissions';
 import { artifactPathFromToolResult, resolveArtifactRequirements, verifyTaskArtifacts, type ArtifactRequirements, type TaskVerification } from './runtime/artifactValidation';
 
@@ -76,6 +76,8 @@ export type Task = {
   answerView?: import('../shared/answerView').AnswerView;
   id: string;
   scheduleId?: string;
+  scheduleConversationId?: string;
+  conversationId?: string;
   modelSelection?: ConversationModel;
   approvalScope?: ApprovalScope;
   agentProfileId?: string | null;
@@ -277,10 +279,18 @@ function getWebContents(): Electron.WebContents | null {
   return wins.length > 0 ? wins[0].webContents : null;
 }
 
+// Resolve legacy links lazily. Listing tasks must not scan chat history.
+function resolveTaskChat(task: Task) {
+  if (task.scheduleId || task.conversationId) return
+  task.conversationId = findTaskConversation(task.id) ?? 'task-' + task.id
+}
+
 function pushUpdate(task: Task): void {
   if (task.spec) task.spec = taskSpec(task);
   const wc = getWebContents();
   if (wc && !wc.isDestroyed()) {
+    try { resolveTaskChat(task) }
+    catch (error) { writeAppLog('warn', 'tasks', '读取原会话失败', String(error)) }
     wc.send("task:update", toTaskSnapshot(task));
   }
 }
@@ -309,8 +319,28 @@ function addStep(
 
 // ─── 公开 API ──────────────────────────────────────────────────────────────────
 
-export function listTasks(): Task[] {
+// Only commit a standalone legacy link after its chat is on disk. A failed
+// save or a renderer reload during import can then safely retry the migration.
+export function recordTaskChat(chatId: string) {
+  if (!chatId.startsWith('task-')) return
+  const task = tasks.get(chatId.slice(5))
+  if (task && !task.scheduleId && !task.conversationId) {
+    task.conversationId = chatId
+    saveTasks()
+  }
+}
+
+export function listTasks(forChat = false): Task[] {
   ensureTasksLoaded();
+  if (forChat) {
+    // Resolve pre-chat tasks in one scan, before importing standalone runs.
+    const legacy = [...tasks.values()].filter(task => !task.scheduleId && !task.conversationId)
+    if (legacy.length) {
+      const links = taskConversationLinks()
+      for (const task of legacy) task.conversationId = links.get(task.id)
+      if (legacy.some(task => task.conversationId)) saveTasks()
+    }
+  }
   return [...tasks.values()].sort((a, b) => b.createdAt - a.createdAt).map(toTaskSnapshot);
 }
 
@@ -322,9 +352,10 @@ export function hasScheduleInProgress(scheduleId: string): boolean {
   return false;
 }
 
-export function getTask(id: string): Task | undefined {
+export function getTask(id: string, resolveChat = false): Task | undefined {
   ensureTasksLoaded();
   const task = tasks.get(id);
+  if (task && resolveChat) resolveTaskChat(task);
   return task ? toTaskSnapshot(task) : undefined;
 }
 
@@ -431,7 +462,7 @@ export function deleteTask(id: string): boolean {
  * 创建并立即异步执行一个任务，立即返回任务 ID。
  * 执行进度通过 IPC 事件 `task:update` 实时推送。
  */
-export function createAndRunTask(prompt: string, agentProfileId?: string | null, scheduleId?: string, approvalScope: ApprovalScope = 'task', modelSelection?: ConversationModel): string {
+export function createAndRunTask(prompt: string, agentProfileId?: string | null, scheduleId?: string, approvalScope: ApprovalScope = 'task', modelSelection?: ConversationModel, conversationId?: string): string {
   ensureTasksLoaded();
   if (isShutdownPending()) throw new Error('应用正在保存并退出。');
   if (isRestorePending()) throw new Error('备份已恢复，请重启应用后创建任务。');
@@ -441,6 +472,7 @@ export function createAndRunTask(prompt: string, agentProfileId?: string | null,
 
   const task: Task = {
     id, scheduleId, approvalScope, modelSelection: taskModelReference(modelSelection),
+    ...(scheduleId ? { scheduleConversationId: conversationId } : { conversationId: conversationId ?? 'task-' + id }),
     agentProfileId: agentProfileId ?? null,
     title: prompt.slice(0, 60) + (prompt.length > 60 ? "…" : ""),
     prompt,
@@ -748,7 +780,7 @@ async function runTask(task: Task): Promise<void> {
     saveTasks();
     pushUpdate(task);
     if (task.scheduleId && !isShutdownPending() && Notification?.isSupported()) {
-      const body = task.status === 'completed' && task.verification?.passed ? '任务已完成，可在资料空间查看。' : '任务未完成，请在任务中心查看。';
+      const body = task.status === 'completed' && task.verification?.passed ? '任务已完成，可在资料空间查看。' : '任务未完成，请在聊天中查看。';
       try { new Notification({ title: 'Sage 定时任务', body }).show(); }
       catch (error) { writeAppLog('warn', 'schedules', '无法显示任务通知', String(error)); }
     }

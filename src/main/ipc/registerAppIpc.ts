@@ -42,6 +42,7 @@ import {
 import {
   createAndRunTask,
   listTasks,
+  recordTaskChat,
   getTask,
   cancelTask,
   pauseTask,
@@ -205,6 +206,7 @@ export function registerAppIpcHandlers(): void {
     "storage:save",
     async (_event, meta: ConvMeta, messages: StoredMessage[], historyBefore?: string, patch?: MessagePatch) => {
       await saveConversation(meta, messages, historyBefore, patch);
+      recordTaskChat(meta.id);
     },
   );
 
@@ -227,18 +229,22 @@ export function registerAppIpcHandlers(): void {
   ipcMain.handle("task:create", (_event, prompt: string, agentProfileId?: string | null, source?: "chat", conversationId?: string, modelSelection?: import("../../shared/conversationModel").ConversationModel) => {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100_000) throw new Error('任务描述不能为空且不能超过 100000 字符。');
     if (agentProfileId != null && typeof agentProfileId !== 'string') throw new Error('智能体 ID 无效。');
-    return createAndRunTask(prompt, agentProfileId, undefined, source === 'chat' ? 'regular' : 'task',
-      source === 'chat' ? (conversationId ? getConversationMeta(conversationId)?.modelSelection : undefined) : modelSelection);
+    if (source === 'chat') {
+      const origin = typeof conversationId === 'string' && getConversationMeta(conversationId);
+      if (!origin) throw new Error('找不到发起任务的会话，请重新打开会话。');
+      return createAndRunTask(prompt, agentProfileId, undefined, 'regular', modelSelection ?? origin.modelSelection, origin.id);
+    }
+    return createAndRunTask(prompt, agentProfileId, undefined, 'task', modelSelection);
   });
 
-  ipcMain.handle("task:list", () => {
-    return listTasks();
+  ipcMain.handle("task:list", (_event, forChat?: boolean) => {
+    return listTasks(forChat === true);
   });
 
   ipcMain.handle('task:retry-save', () => retryTaskSave());
 
   ipcMain.handle("task:get", (_event, id: string) => {
-    return getTask(id) ?? null;
+    return getTask(id, true) ?? null;
   });
 
   ipcMain.handle("task:cancel", (_event, id: string) => {
