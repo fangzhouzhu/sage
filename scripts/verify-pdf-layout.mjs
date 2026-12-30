@@ -66,7 +66,12 @@ ${Array.from({ length: 28 }, (_, i) => `| 样例项目 ${i + 1} | ${i % 2 ? '资
 所有样例记录均应保留，末条记录：**样例项目 28**。
 `;
 const tall = '| 字段 | 长内容 |\n| --- | --- |\n| 长记录 | ' + '用于检查超过一页的单元格内容不会丢失。'.repeat(180) + '长记录结束标记 |';
+const checklists = Array.from({ length: 9 }, (_, i) => {
+  const text = '核对每个步骤的输入、结果和例外，保留完整的检查说明。'.repeat(4);
+  return '## 检查清单 ' + i + '\n\n1. 首项标记' + i + '。' + text + '\n2. ' + text + '\n3. ' + text + '末项标记' + i + '。';
+}).join('\n\n');
 const fixtures = [
+  { file: 'checklists.pdf', title: '清单分页检查', content: checklists, landscape: false, last: '末项标记8' },
   { file: 'report-layout.pdf', title: '公开资料核验报告', content: portrait, landscape: false, last: '附录 10' },
   { file: 'wide-table.pdf', title: '多字段资料对照报告', content: wide, landscape: true, last: '样例项目 28' },
   { file: 'tall-row.pdf', title: '超长记录测试', content: tall, landscape: false, last: '长记录结束标记' },
@@ -145,6 +150,12 @@ try {
       assert.ok(parsed.text.includes('查看图片来源'));
       assert.ok(parsed.text.includes('图片未能嵌入'));
       assert.ok(parsed.text.includes('HTTP 403'));
+    }
+    if (fixture.file === 'checklists.pdf') {
+      for (let i = 0; i < 9; i++) {
+        assert.ok(pages.some(page => page.text.includes('首项标记' + i) && page.text.includes('末项标记' + i)),
+          'short checklist ' + i + ' must stay together across a page boundary');
+      }
     }
     if (fixture.file === 'tall-row.pdf') {
       assert.ok(pages[0].text.includes('用于检查超过一页'), 'a long row does not leave the first page empty');

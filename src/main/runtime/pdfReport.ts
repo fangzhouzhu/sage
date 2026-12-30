@@ -50,7 +50,7 @@ export async function renderPdfReport(title: string, content: string): Promise<B
         // again, or write an unverified first attempt.
         const compact = report.html.replace('</style>', `
           body { font-size: 10pt; line-height: 1.6; }
-          p, tr, li, blockquote { break-inside: auto; orphans: 1; widows: 1; }
+          p, tr, li, blockquote, :is(ul, ol):not(:has(> li:nth-child(5))) { break-inside: auto; orphans: 1; widows: 1; }
           a { word-break: break-all; }
         </style>`);
         const retry = await print(compact);

@@ -67,7 +67,9 @@ h4, h5, h6 { font-size: 10.5pt; margin: 12pt 0 5pt; }
 p { margin: 0 0 9pt; orphans: 3; widows: 3; }
 strong { color: #172c3b; font-weight: 700; }
 ul, ol { padding-left: 19pt; margin: 7pt 0 12pt; }
-li { padding-left: 3pt; margin: 4pt 0; }
+li { padding-left: 3pt; margin: 4pt 0; break-inside: avoid; orphans: 2; widows: 2; }
+/* Keep short checklists together. Long lists still break between items. */
+:is(ul, ol):not(:has(> li:nth-child(5))) { break-inside: avoid; }
 li > p { margin-bottom: 3pt; }
 li > ul, li > ol { margin: 3pt 0; }
 a { color: #21766b; text-decoration: underline; text-underline-offset: 2pt; word-break: break-all; }
