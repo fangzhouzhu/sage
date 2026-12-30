@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import path from 'node:path'
+import PDFDocument from 'pdfkit'
 import fs from 'node:fs'
 import os from 'node:os'
 import { createTsLoader } from './lib/load-typescript.mjs'
@@ -33,6 +34,44 @@ test('file acceptance requires a matching tool receipt and valid bytes', async t
   assert.equal(await finish(), '已保存到 ' + file)
   fs.writeFileSync(file, '{')
   assert.match(await finish(), /文件验收未通过/)
+})
+
+test('PDF delivery checks citations inside the file input and keeps chat focused on verified output', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-report-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'report.pdf')
+  const { planChatDelivery } = createTsLoader({
+    electron: { app: { getPath: () => dir } },
+    './workspaces': { assertWorkspaceAccess: file => file },
+  })('src/main/runtime/chatDelivery.ts')
+  const plan = planChatDelivery('调研两家公司，整理成一份结构清晰的 PDF 报告，保存到桌面。', true)
+  assert.ok(plan.pdfOnly)
+  assert.equal(planChatDelivery('生成 PDF，并在对话里完整列出全文', true).pdfOnly, false)
+  const content = '## Analysis\n[One](https://one.example/) [Two](https://two.example/)'
+  const data = await new Promise((resolve, reject) => {
+    const document = new PDFDocument()
+    const chunks = []
+    document.on('data', chunk => chunks.push(chunk))
+    document.on('end', () => resolve(Buffer.concat(chunks)))
+    document.on('error', reject)
+    document.text(content).addPage().text('Details').end()
+  })
+  fs.writeFileSync(file, data)
+  for (const url of ['https://one.example/', 'https://two.example/']) {
+    await plan.receipt('fetch_url', '网页标题：产品详情\n链接：' + url + '\n正文：' + '产品公开参数'.repeat(15))
+  }
+  const receipt = 'PDF 已生成：' + file
+  const brief = '这份报告对比了两家公司的新产品。'
+  assert.match(await plan.finish('已生成。', assert.fail), /文件验收未通过/)
+  await plan.receipt('generate_pdf', receipt, { title: '新品对比', content })
+  assert.equal(await plan.finish(brief, assert.fail), '**2 页 PDF 报告已保存到桌面。**\n\n' + brief)
+  const verbose = await plan.finish('已生成 99 页 PDF。\n' + '1. 逐条详情\n'.repeat(40), assert.fail)
+  assert.match(verbose, /2 页 PDF.*桌面[\s\S]*新品对比/)
+  assert.doesNotMatch(verbose, /99 页|逐条详情|https:/)
+  await plan.receipt('generate_pdf', receipt, { title: '新品对比', content: 'https://unverified.example/' })
+  assert.match(await plan.finish(content, assert.fail), /报告来源尚未通过核对/)
+  fs.writeFileSync(file, 'invalid')
+  assert.match(await plan.finish(brief, assert.fail), /^文件验收未通过/)
 })
 
 test('strict replies are repaired once and cancellation wins', async () => {

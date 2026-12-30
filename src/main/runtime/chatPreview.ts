@@ -10,9 +10,9 @@ function publicProgress(text: string) {
 
 export const progressPrompt = '需要调用工具时，在同一轮的公开正文中先用一两句自然的话告诉用户要做什么，再发出工具调用。首次说明将如何完成用户的具体目标，后续每个步骤用实际结果说明新发现或遇到的限制以及接下来做什么。并行的一组操作合并说明。不要披露内部推理、输出参数或提前宣称成功。直接回答和最终答复无需预告。'
 
-export function stepNote(content: string, name: string, previous: string[]) {
+export function stepNote(content: string, name: string, previous: string[], maxLength = 600) {
   const note = publicProgress(stripPrivateReasoning(content))
-  if (note && note.length <= 600) return note
+  if (note && note.length <= maxLength) return note
   const links = new Set(previous.flatMap(text => text.startsWith('搜索关键词') ? text.match(/^https?:\/\/\S+$/gm) ?? [] : []))
   const pages = previous.filter(text => /^网页标题[:：]/.test(text) && /^正文[:：]/m.test(text)).length
   const summary = links.size ? '找到了 ' + links.size + ' 条候选链接。'

@@ -314,6 +314,8 @@ export default function ConversationActivity(props: Props) {
   const { model, modelResult, items } = activity
   const streaming = Boolean(message.isStreaming)
   const live = streaming || task?.status === 'running' || task?.status === 'pending'
+  const inline = !task && !projectMode && items.some(item => !item.run && item.note)
+  const showProgress = inline && streaming
   const panel = React.useRef<HTMLDetailsElement>(null)
   const [open, setOpen] = useState(false)
   React.useLayoutEffect(() => {
@@ -321,12 +323,11 @@ export default function ConversationActivity(props: Props) {
     if (!live && panel.current?.contains(document.activeElement)) {
       panel.current.querySelector('summary')?.focus({ preventScroll: true })
     }
-    setOpen(false)
-  }, [live])
+    setOpen(showProgress)
+  }, [live, showProgress])
   const hasDetails = Boolean(task?.steps.length || items.length)
   const expanded = hasDetails && open
-  const inline = !task && !projectMode && items.some(item => !item.run && item.note)
-  const visible = inline || streaming || expanded
+  const visible = streaming || expanded
   const { rows, runs } = React.useMemo(() => groupSteps(visible ? items : [], streaming), [visible, items, streaming])
   const outcome = !streaming && !message.isError && !message.isStopped && modelResult
     ? readCommandResult(modelResult).taskStatus : undefined
@@ -339,7 +340,7 @@ export default function ConversationActivity(props: Props) {
   const closeDetails = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape') return
     const current = (event.target as HTMLElement).closest('details[open]')
-    if (!current || !event.currentTarget.contains(current)) return
+    if (!current || !event.currentTarget.contains(current) || (current === panel.current && showProgress)) return
     event.stopPropagation()
     if (current === panel.current) setOpen(false)
     else current.removeAttribute('open')
@@ -354,34 +355,28 @@ export default function ConversationActivity(props: Props) {
       {row.index === message.layoutPreview?.index && <LayoutPreview message={message} onPreviewFile={onPreviewFile} />}
     </React.Fragment>
   }
-  if (inline) {
-    const last = rows.at(-1)
-    const busy = last && ('searches' in last && last.searches.some(item => item.operation.status === 'pending')
-      || 'operation' in last && ['pending', 'note'].includes(last.operation.status)
-      || 'steps' in last && last.steps.some(step => !step.result))
-    return <div className={styles.progress} role="group" aria-label="回答过程" onKeyDown={closeDetails}>
-      {rows.map(renderRow)}
-      {outcome === 'partial' && <span className={styles.partial}>部分完成</span>}
-      {streaming && !props.hasText && (!busy || props.awaitingApproval) &&
-        <div role="status" className={styles.thinking}>{props.awaitingApproval ? '等待你审批' : runningStatus(props, rows)}</div>}
-    </div>
-  }
+  const last = rows.at(-1)
+  const busy = last && ('searches' in last && last.searches.some(item => item.operation.status === 'pending')
+    || 'operation' in last && ['pending', 'note'].includes(last.operation.status)
+    || 'steps' in last && last.steps.some(step => !step.result))
   if (!hasDetails) {
     if (streaming && props.hasText && !props.awaitingApproval && !projectMode) return null
     if (!streaming && outcome !== 'partial' && (!task || (task.status === 'completed' && duration === undefined && !taskOutcome(task)))) return null
     return <div className={styles.heading}>{heading}</div>
   }
   return <details ref={panel} className={styles.activity} open={expanded} aria-label="回答过程" onKeyDown={closeDetails}>
-    <summary className={styles.heading} onClick={event => {
+    <summary hidden={showProgress} className={styles.heading} onClick={event => {
       event.preventDefault()
       setOpen(!expanded)
     }}>
       {heading}
       <AppIcon name="chevronRight" size={14} className={styles.toggle} />
     </summary>
-    {expanded && <div className={styles.timeline} role="group" aria-label="执行过程">
+    {expanded && <div className={inline ? styles.progress : styles.timeline} role="group" aria-label="执行过程">
       {task && <TaskSteps task={task} />}
       {rows.map(renderRow)}
+      {showProgress && !props.hasText && (!busy || props.awaitingApproval) &&
+        <div role="status" className={styles.thinking}>{props.awaitingApproval ? '等待你审批' : runningStatus(props, rows)}</div>}
       {projectMode && runs.length > 1 && <div className={styles.index}>
         <ProjectCommandPanel message={message} runs={runs} />
         {!!model?.filesRead && <span>已读 {model.filesRead} 个文件</span>}

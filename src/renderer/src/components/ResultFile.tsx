@@ -9,6 +9,7 @@ import styles from './ResultFile.module.css'
 export default function ResultFile({path,onPreview,taskView}:{path:string;onPreview?:(target:PreviewTarget)=>void;taskView?:boolean}) {
   const [error,setError] = useState('')
   if (/\.pptx$/i.test(path)) return <PresentationCard path={path} taskView={taskView}/>
+  const pdf = /\.pdf$/i.test(path)
   const name = path.split(/[\\/]/).at(-1) || path
   const open = async () => {
     setError('')
@@ -17,12 +18,14 @@ export default function ResultFile({path,onPreview,taskView}:{path:string;onPrev
       else setError(await window.electronAPI.openPath(path) || '')
     } catch (e) { setError(String(e)) }
   }
-  return <div className={styles.file}>
+  return <div className={styles.file} data-pdf={pdf || undefined}>
     <button className={styles.open} type="button" title={path} onClick={open}>
-      <AppIcon name="document" size={19}/><strong>{name}</strong>
-      <span>{onPreview?'预览':'打开'}</span>
+      {pdf ? <span className={styles.pdfIcon} aria-hidden="true"><AppIcon name="document" size={22}/><b>PDF</b></span>
+        : <AppIcon name="document" size={19}/>}
+      <strong>{name}</strong>
+      <span className={styles.action}>{pdf || !onPreview ? '打开' : '预览'}</span>
     </button>
-    <FileMenu path={path} onError={setError}/>
+    <FileMenu path={path} onError={setError} dropdown={pdf}/>
     {error && <span role="alert">{error}</span>}
   </div>
 }

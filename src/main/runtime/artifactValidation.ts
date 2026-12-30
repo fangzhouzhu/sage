@@ -12,7 +12,7 @@ export type { ArtifactRequirements };
 export type TaskVerification = {
   checkedAt: number;
   passed: boolean;
-  checks: Array<{ path?: string; ok: boolean; message: string }>;
+  checks: Array<{ path?: string; ok: boolean; message: string; pages?: number }>;
 };
 
 import { slideCount } from '../../shared/artifactRequirements';
@@ -60,15 +60,15 @@ export async function readZipXml(zip: JSZip, name: string, budget: { bytes: numb
   return document;
 }
 
-async function validateFormat(target: string, data: Buffer, signal?: AbortSignal): Promise<string> {
+async function validateFormat(target: string, data: Buffer, signal?: AbortSignal): Promise<string | { message: string; pages: number }> {
   const extension = path.extname(target).toLowerCase();
   if (extension === '.pdf') {
     if (!data.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error('PDF 文件头无效');
     // Pass a standalone typed array: the bundled parser can fail to read xref
     // entries when given a Node Buffer directly.
     const parsed = await pdfParse(new Uint8Array(data));
-    if (!((parsed.numpages ?? 0) > 0)) throw new Error('PDF 中没有可读取的页面');
-    return `PDF 可解析，共 ${parsed.numpages} 页`;
+    if (!parsed.numpages || parsed.numpages < 1) throw new Error('PDF 中没有可读取的页面');
+    return { message: `PDF 可解析，共 ${parsed.numpages} 页`, pages: parsed.numpages };
   }
   if (extension === '.pptx') {
     const zip = await JSZip.loadAsync(data);
@@ -137,16 +137,17 @@ export async function verifyTaskArtifacts(
       if (stat.size > MAX_FILE_BYTES) throw new Error('文件超过 50 MiB 自动验证上限');
       const data = await fs.promises.readFile(safePath);
       signal?.throwIfAborted();
-      const message = await validateFormat(safePath, data, signal);
+      const verified = await validateFormat(safePath, data, signal);
+      const details = typeof verified === 'string' ? { message: verified } : verified;
       signal?.throwIfAborted();
       if (/\.pptx$/i.test(safePath) && task.prompt) {
         const expected = slideCount(task.prompt);
-        const actual = Number(message.match(/共 (\d+) 张/)?.[1]);
+        const actual = Number(details.message.match(/共 (\d+) 张/)?.[1]);
         if (expected && actual !== expected) throw new Error('要求 '+expected+' 页，实际 '+actual+' 页（含封面）');
       }
       validFormats.add(path.extname(target).slice(1).toLowerCase());
       validFiles++;
-      checks.push({ path: target, ok: true, message });
+      checks.push({ path: target, ok: true, ...details });
     } catch (error) {
       signal?.throwIfAborted();
       checks.push({ path: target, ok: false, message: error instanceof Error ? error.message : String(error) });

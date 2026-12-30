@@ -51,6 +51,8 @@
   list-style: none;
 }
 
+.heading[hidden] { display: none; }
+.heading:not([hidden]) + .progress { margin-block: 10px 4px; }
 .heading > span + span { margin-inline-start: 7px; }
 .toggle { flex: none; }
 

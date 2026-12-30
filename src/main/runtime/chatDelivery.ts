@@ -1,3 +1,5 @@
+import path from 'node:path'
+import { stripPrivateReasoning } from '../../shared/assistantText'
 import { resolveArtifactRequirements } from '../../shared/artifactRequirements'
 import { checkTaskText, literalAnswer } from './taskRequirements'
 import { collectTaskEvidence, describeTaskStrategy, evaluateTaskEvidence, resolveTaskStrategy, type TaskEvidence } from './taskStrategy'
@@ -19,6 +21,26 @@ export function chatDeliverables(prompt: string) {
   return { files, research }
 }
 
+type PdfReport = { title: string; content: string }
+
+// Delivery facts come from the verified file. Keep only a short scope or
+// aggregate table from the model, never a duplicate report or a path claim.
+function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: number, desktop?: string) {
+  const [report] = reports.values()
+  const saved = desktop && [...reports.keys()].every(file => path.relative(desktop, path.dirname(file)) === '')
+  const label = reports.size === 1 ? pages + ' 页 PDF 报告' : reports.size + ' 份 PDF 报告'
+  const heading = '**' + label + (saved ? '已保存到桌面。' : '已生成。') + '**'
+  const summary = stripPrivateReasoning(draft).trim()
+    .replace(/^.{0,90}已(?:保存|生成|写入|导出).*?\n\s*/, '')
+    .split(/\n\s*(?:#{1,6}\s|[-*+]\s|\d+[.、)]|\x60{3})/, 1)[0].trim()
+  const compact = summary.length <= 240 && summary.split('\n').length <= 10 &&
+    !/https?:|file:|[a-z]:[\\/]|\.pdf\b|\d+\s*页|已(?:保存|生成|写入|导出)|桌面|^\s*(?:#{1,6}\s|[-*+]\s|\d+[.、)]|\x60{3}|root\s*=)/im.test(summary)
+  const title = report.title.replace(/\s+/g, ' ').slice(0, 80).replace(/[\[\]*`<>]/g, '')
+  const overview = compact && summary ? summary : reports.size === 1 && title ? '报告主题为《' + title + '》。' : ''
+  const location = desktop && !saved ? '未按要求保存到桌面。可从文件菜单查看实际位置。' : ''
+  return [heading, overview, location].filter(Boolean).join('\n\n')
+}
+
 export function planChatDelivery(prompt: string, allowTools: boolean) {
   const { files, research } = allowTools ? chatDeliverables(prompt) :
     { files: { requireFile: false, formats: [] as string[] }, research: false }
@@ -28,36 +50,51 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
   const strategy = research && !(files.formats.length === 1 && files.formats[0] === 'pptx') ? resolveTaskStrategy(prompt, new Date(), [], 'research') : undefined
   const evidence: TaskEvidence[] = []
   const outputFiles = new Set<string>()
+  const pdfOnly = !strict && files.formats.length === 1 && files.formats[0] === 'pdf' &&
+    !/(?:聊天|对话|回复|回答)(?:中|里)?.{0,12}(?:全文|完整|逐条|详细|全部列出)/.test(prompt)
+  const reports = new Map<string, PdfReport>()
   const instruction = [
     strategy && describeTaskStrategy(strategy),
     strategy && '先确定范围与待核实的问题，收集至少 ' + strategy.minSources + ' 个原文来源，再对照资料整理结论。缺乏依据时说明缺口。',
     files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。若与用户要求的目录不同，明确说明实际位置和未完成的部分。不要重复写入。',
+    pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只用一两句概括范围、数量或主要发现，必要时可附一张简短的分类统计表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
   ].filter(Boolean).join('\n')
   return {
-    instruction, strategy, strict,
+    instruction, strategy, strict, pdfOnly,
+    get hasPdf() { return reports.size > 0 },
     missingSources: () => strategy ? evaluateTaskEvidence(strategy, evidence) : [],
-    async receipt(name: string, result: string) {
+    async receipt(name: string, result: string, args?: unknown) {
       if (name === 'fetch_url' && strategy) {
         const source = collectTaskEvidence(result, strategy)
         if (source) evidence.push(source)
       }
       if (files.requireFile) {
         const { artifactPathFromToolResult } = await import('./artifactValidation')
-        const path = artifactPathFromToolResult(name, result)
-        if (path) outputFiles.add(path)
+        const file = artifactPathFromToolResult(name, result)
+        if (file) {
+          outputFiles.add(file)
+          const input = args as Partial<PdfReport> | undefined
+          if (pdfOnly && name === 'generate_pdf' && typeof input?.content === 'string') {
+            reports.set(file, { title: input.title ?? '', content: input.content })
+          }
+        }
       }
     },
     async finish(draft: string, repair: (draft: string, issues: string[]) => Promise<string>, signal?: AbortSignal) {
       signal?.throwIfAborted()
+      // Check citations in the actual Markdown passed to the successful
+      // PDF tool. Repairing a chat summary cannot change a file on disk.
+      const reportIssues = strategy && reports.size
+        ? [...reports.values()].flatMap(pdf => evaluateTaskEvidence(strategy, evidence, pdf.content)) : []
       const issuesFor = (text: string) => [
         ...checkTaskText(prompt, text).filter(c => !c.ok).map(c => c.message),
-        ...(strategy ? evaluateTaskEvidence(strategy, evidence, text) : []),
+        ...(reports.size ? reportIssues : strategy ? evaluateTaskEvidence(strategy, evidence, text) : []),
       ]
       let text = draft
       let issues = issuesFor(text)
       // Only correct text against receipts already obtained. Never retry an
       // external action, invent missing evidence, or re-run the original turn.
-      const canCorrectCitations = strategy && evidence.length > 0 && !evaluateTaskEvidence(strategy, evidence).length
+      const canCorrectCitations = !pdfOnly && strategy && evidence.length > 0 && !evaluateTaskEvidence(strategy, evidence).length
       if (issues.length && (strict || canCorrectCitations)) {
         let corrected = ''
         try { corrected = await repair(text, issues) }
@@ -77,6 +114,13 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
         const failures = report.checks.filter(c => !c.ok).map(c => c.message)
         // Never present an unverified claim of file delivery as success.
         if (failures.length) return '文件验收未通过。' + [...new Set([...failures, ...issues])].join('。')
+        if (reports.size) {
+          const pages = report.checks.reduce((sum, check) =>
+            sum + (check.path && reports.has(check.path) ? check.pages ?? 0 : 0), 0)
+          const desktop = /桌面|\bdesktop\b/i.test(prompt) ? (await import('electron')).app.getPath('desktop') : undefined
+          const summary = pdfSummary(issues.length ? '' : text, reports, pages, desktop)
+          return issues.length ? summary + '\n\n报告来源尚未通过核对。' + issues[0].slice(0, 160) : summary
+        }
       }
       if (issues.length) return '尚未通过核对。' + issues.join('。') + (text ? '\n\n以下是未核实的草稿。\n\n' + text : '')
       return text

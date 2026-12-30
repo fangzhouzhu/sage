@@ -1154,28 +1154,41 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const limits = plan?.strategy?.budget ?? { rounds: route.provider === 'ollama' ? 5 : 8, calls: 48 };
   const runtime = new AgentRuntime(newRun(), signal,
     receipt => writeAppLog('info', 'chat-tool', '对话工具回执', receipt));
-  // A missing-source pass may read the web, never repeat an action. Enforce
-  // this both in the model's tool list and at dispatch for unsolicited calls.
+  // Keep the last call available for the requested PDF. A recovery round
+  // may only fetch missing evidence and/or make a still-unattempted PDF.
+  const pdfEnabled = plan?.pdfOnly && isToolAllowed('generate_pdf')
+  const needsPdf = () => pdfEnabled && !plan?.hasPdf
+  const reservePdf = () => needsPdf() && (runtime.state.calls >= limits.calls - 1 || runtime.state.round >= limits.rounds)
   let checkingSources = false
+  let requestedPdf = false
   let searches = 0
-  const toolAllowed = (name: string) => !checkingSources || name === 'web_search' || name === 'fetch_url'
+  const toolAllowed = (name: string) => {
+    if (reservePdf() || requestedPdf) return name === 'generate_pdf' && needsPdf()
+    return !checkingSources || isWebRead(name)
+  }
   const toolsForRound = () => filterAllowedTools(OPENAI_COMPATIBLE_TOOLS, tool => tool.function.name)
     .filter(tool => toolAllowed(tool.function.name))
-  const requestSources = (messages: CompatibleMessage[], draft: string) => {
-    if (!plan?.strategy || checkingSources || !isToolAllowed('fetch_url') ||
+  const requestMissingWork = (messages: CompatibleMessage[], draft: string) => {
+    if (!plan || requestedPdf || runtime.state.round >= limits.rounds || runtime.state.calls >= limits.calls ||
         runtime.state.steps?.some(step => isMutation(step.name) || step.status === 'denied')) return false
     const missing = plan.missingSources()
-    if (!missing.length || runtime.state.round >= limits.rounds || runtime.state.calls >= limits.calls) return false
-    checkingSources = true
+    if (missing.length && !checkingSources && isToolAllowed('fetch_url') && !reservePdf()) {
+      checkingSources = true
+      messages.push({ role: 'assistant', content: draft }, userInput(
+        '请补查原文。仅可搜索、读取网页。仍缺资料时明确说明，不得编造。' + missing.join('。')))
+      return true
+    }
+    if (!needsPdf() || missing.length) return false
+    requestedPdf = true
     messages.push({ role: 'assistant', content: draft }, userInput(
-      '请补查原文并重新整理回答。仅可搜索、读取网页。仍缺资料时明确说明，不得编造。' + missing.join('。')))
+      '尚未收到所需 PDF 的生成回执。请使用 generate_pdf 将完整正文及来源写入报告，遵守目录权限。如有阻碍请简述原因。'))
     return true
   }
   let cancelled = false;
   const dispatch = async (call: CompatibleToolCall, defer = false) => {
     if (cancelled) return '工具调用已取消。';
     const name = call.function.name;
-    if (!toolAllowed(name)) return '补查来源时只允许搜索和读取网页。'
+    if (!toolAllowed(name)) return requestedPdf || reservePdf() ? '仅保留所需的 PDF 生成操作，不要重复写入。' : '补查来源时只允许搜索和读取网页。'
     if (name === 'web_search' && plan?.strategy && ++searches > plan.strategy.budget.searches)
       return '已达到搜索上限，请根据已有资料回答。'
     const outcome = await runtime.dispatch(call, limits, async (args, toolSignal) => {
@@ -1186,7 +1199,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       classify: value => value.status ?? 'completed',
     });
     const content = outcome.executed ? outcome.value.result : outcome.message;
-    if (outcome.executed && outcome.status === 'completed') await plan?.receipt(name, content)
+    if (outcome.executed && outcome.status === 'completed') await plan?.receipt(name, content, outcome.value.args)
     if (!defer) onToolResult(name, content);
     cancelled ||= outcome.status === 'cancelled';
     return content;
@@ -1196,7 +1209,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const runBatch = async (calls: CompatibleToolCall[], append: (id: string, content: string) => void, introduction = '') => {
     if (!validBatch(calls)) throw new Error('模型返回了无效或重复的工具调用，未执行这一批。');
     if (onStep && calls.length) {
-      const note = stepNote(introduction, calls[0].function.name, previousResults);
+      const note = stepNote(introduction, calls[0].function.name, previousResults, plan?.pdfOnly ? 140 : 600);
       if (note) onStep(note);
       previousResults = [];
     }
@@ -1298,8 +1311,9 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       signal?.throwIfAborted();
       const stream = webOnly && !routeOverride?.onPreview ? createAssistantTextStream(onToken) : undefined;
       let streamed = false;
-      // A tool round may still become an action. Only commit its final answer to history.
-      const preview = !stream && !plan?.strict && routeOverride?.onPreview
+      // A report draft may become the PDF body. Only publish the short,
+      // confirmed tool introductions and the verified delivery summary.
+      const preview = !stream && !plan?.strict && !plan?.pdfOnly && routeOverride?.onPreview
         ? createChatPreview(routeOverride.onPreview, signal) : undefined;
       const onContent = (chunk: string) => {
         if (stream) {
@@ -1392,7 +1406,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
           output.append(finalContent);
           return output.finish();
         }
-        if (requestSources(messages, finalContent)) continue
+        if (requestMissingWork(messages, finalContent)) continue
         onToken(finalContent);
         return finalContent;
       }
@@ -1402,6 +1416,9 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       break;
     }
 
+    // If the last budgeted call delivered the PDF, verification can build
+    // a receipt without another model request or reprinting the report.
+    if (plan?.hasPdf) return ''
     // 工具轮次结束后，过滤掉 tool/assistant-with-tool 消息，仅保留核心结果摘要请求
     const summaryMessages: CompatibleMessage[] = [
       {
@@ -1488,7 +1505,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       await runBatch(calls, (id, content) => messages.push({ role: 'tool', content, tool_call_id: id }), response.content);
       if (cancelled) return stop();
     } else {
-      if (requestSources(messages, response.content)) continue
+      if (requestMissingWork(messages, response.content)) continue
       if ((webOnly || plan) && typeof response.content === "string" && response.content.trim()) {
         const text = createAssistantTextStream(onToken);
         text.append(response.content);
@@ -1498,6 +1515,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     }
   }
 
+  if (plan?.hasPdf) return ''
   return streamFromOllama(route.model, messages, onToken, signal);
 }
 

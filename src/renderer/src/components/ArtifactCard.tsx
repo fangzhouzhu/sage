@@ -16,7 +16,8 @@ export function previewDocument(content: string, interactive: boolean) {
   return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + escape + content
 }
 
-export function FileMenu({ path, items = [], onError }: {
+export function FileMenu({ path, items = [], onError, dropdown }: {
+  dropdown?: boolean
   path: string; items?: AppMenuItem[]; onError: (error: string) => void
 }) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
@@ -29,7 +30,7 @@ export function FileMenu({ path, items = [], onError }: {
   return <>
     <button className={styles.more} type="button" aria-label={'更多操作 ' + path.split(/[\\/]/).pop()}
       aria-haspopup="menu" aria-expanded={!!anchor} onClick={event => setAnchor(anchor ? null : event.currentTarget)}>
-      <AppIcon name="more" size={18} />
+      {dropdown ? <AppIcon name="chevronRight" size={14} className={styles.dropdown} /> : <AppIcon name="more" size={18} />}
     </button>
     {rect && <AppMenu label="文件操作" position={{ top: rect.bottom + 4, left: rect.right - 208 }}
       returnFocusTo={anchor} onClose={() => setAnchor(null)} items={[

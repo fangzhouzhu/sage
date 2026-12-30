@@ -203,13 +203,19 @@ function Fixture() {
       {toolName:'agent_step',input:'有两条报道引用了上周的公告。我会按原文发布日期筛选，避免把旧消息算进来。'},
       {toolName:'fetch_url',input:{url:'https://example.org/update'}},
     ]
-    const results = sources.map((q,i)=>result('web_search',i ? '1. 官网公告\\nhttps://example.org/' + i : '联网搜索失败: 当前没有可用的来源。'))
+    const results = sources.map((q,i)=>result('web_search',i ? '1. 官网公告\nhttps://example.org/' + i : '联网搜索失败: 当前没有可用的来源。'))
     const done = mode === 'research-done'
     if(mode !== 'research-loading') results.push(result('fetch_url','网页标题: 官方更新'))
+    const path = 'C:/Sage/AI Agent 周报.pdf'
+    if (done) {
+      calls.push({toolName:'generate_pdf',input:{filePath:path,content:'报告内的逐条分析'}})
+      results.push(result('generate_pdf','PDF 已生成：' + path))
+    }
+    const summary = '**6 页 PDF 报告已生成。**\n\n本周的 10 条动态涵盖模型发布、开发工具和开源项目。报告按发布日期整理了每项变化及其影响。'
     return <main style={{width:'min(100%, var(--fixture-width, 720px))',margin:'0 auto'}}>
       <MessageBubble message={request} />
-      <MessageBubble isLast message={{id:'progress',role:'assistant',createdAt:Date.now()-65000,
-        durationMs:done ? 65000 : undefined, isStreaming:!done,content:done ? '已核对原文。' : '',toolCalls:calls,toolResults:results}} />
+      <MessageBubble isLast onPreviewFile={file=>window.previewed=file.filePath} message={{id:'progress',role:'assistant',createdAt:Date.now()-65000,
+        durationMs:done ? 65000 : undefined, isStreaming:!done,content:done ? summary : '',toolCalls:calls,toolResults:results}} />
     </main>
   }
   if (mode.startsWith('feedback-')) {
@@ -541,8 +547,34 @@ app.whenReady().then(async () => {
         await paint()
         assert.ok(await js('document.activeElement === '+summary))
         await mode('research-done')
-        assert.doesNotMatch(await js('document.body.innerText'), /用时|正在思考|私有内容/)
-        assert.match(await js('document.body.innerText'), /我会先确认.*有两条报道.*已核对原文/s)
+        assert.doesNotMatch(await js('document.body.innerText'), /我会先确认|已搜索网页|正在思考|私有内容|逐条分析/)
+        assert.match(await js('document.body.innerText'), /用时 1分钟 5秒.*6 页 PDF 报告已生成.*AI Agent 周报.pdf.*打开/s)
+        assert.ok(await js('document.activeElement === '+panel+'.firstElementChild'))
+        await press('Enter',13)
+        assert.match(await js('document.body.innerText'), /我会先确认.*已搜索网页 4 次.*有两条报道.*生成 PDF.*6 页 PDF/s)
+        await js(summary+'.click()')
+        for (let i=0; i<20 && !await visible('长检索词'); i++) await paint()
+        assert.ok(await visible('长检索词'))
+        await press('Escape',27)
+        assert.equal(await js(panel + '.open'),false)
+        await press('Tab',9)
+        assert.equal(await js('document.activeElement.title'),'C:/Sage/AI Agent 周报.pdf')
+        await press('Enter',13)
+        assert.equal(await js('window.previewed'),'C:/Sage/AI Agent 周报.pdf')
+        await press('Tab',9)
+        await press('Enter',13)
+        for (let i=0;i<30 && !await js('document.activeElement.matches("[role=menuitem]")');i++) await paint()
+        assert.equal(await js('document.activeElement.textContent'),'复制文件路径')
+        await press('ArrowDown',40)
+        assert.equal(await js('document.activeElement.textContent'),'在文件夹中显示')
+        await press('Escape',27)
+        assert.equal(await js('document.activeElement.getAttribute("aria-label")'),'更多操作 AI Agent 周报.pdf')
+        assert.equal(await js('document.querySelector("main").scrollWidth > document.querySelector("main").clientWidth'),false)
+        await js('document.activeElement.blur();scrollTo(0,0)')
+        await win.webContents.capturePage()
+        win.webContents.invalidate()
+        await new Promise(resolve=>setTimeout(resolve,250))
+        require('node:fs').writeFileSync(path.join(__dirname,'report-'+theme+'-'+width+'.png'), (await win.webContents.capturePage()).toPNG())
       }
     }
     await js('document.documentElement.style.setProperty("--fixture-width","720px")')
@@ -594,8 +626,10 @@ app.whenReady().then(async () => {
     await capture('dark')
     console.log('Activity capture', __dirname)
     await mode('chat-done')
-    assert.equal(await visible('用时'), false)
-    assert.match(await js('document.activeElement.textContent'), /node --check/)
+    assert.equal(await visible('用时 2分钟 29秒'), true)
+    assert.equal(await visible('已创建 demo.html'), false)
+    assert.match(await js('document.activeElement.textContent'), /用时 2分钟 29秒/)
+    await press('Enter',13)
     assert.equal(await js('document.body.innerText.split("画面已生成。").length'), 2)
     assert.equal(await js('document.body.innerText.split("我将按照要求绘制动画。").length'), 2)
     assert.equal(await visible('正在思考'), false)
@@ -603,7 +637,7 @@ app.whenReady().then(async () => {
     assert.equal(await visible('已创建 demo.html'), true)
     assert.equal(await js('document.querySelectorAll("[aria-label=文件改动]").length'), 1)
     await press('Escape', 27)
-    assert.match(await js('document.activeElement.textContent'), /检查生成结果/)
+    assert.match(await js('document.activeElement.textContent'), /用时 2分钟 29秒/)
     await js('document.querySelector("[aria-label=文件改动] button").focus()')
     assert.equal(await js('document.activeElement.getAttribute("aria-label")'), '预览 demo.html')
     await js('window.previewed=null')
@@ -779,7 +813,10 @@ app.whenReady().then(async () => {
     }
     await mode('chat-history')
     assert.equal(await js('document.querySelector("main img:not([aria-hidden])")'), null)
-    assert.equal(await visible('用时'), false)
+    assert.equal(await visible('用时 2分钟 29秒'), true)
+    assert.equal(await visible('已创建 demo.html'), false)
+    await click('用时 2分钟 29秒')
+    await paint()
     assert.equal(await visible('已创建 demo.html'), true)
     await mode('chat-files')
     assert.equal(await visible('old.html'), false)

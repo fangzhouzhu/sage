@@ -2,5 +2,38 @@
 .open { flex:1; min-width:0; display:flex; gap:10px; align-items:center; text-align:start; padding:10px 6px; background:transparent; border:none; border-radius:var(--ui-radius-sm); font-size:14px; cursor:pointer; color:var(--ui-color-primary); }
 .open:hover { background:var(--ui-hover); }
 .open strong { min-width:0; flex:1; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-weight:550; }
-.open span { font-size:13px; color:var(--ui-color-accent); }
+.action { font-size:13px; color:var(--ui-color-accent); }
+.file[data-pdf] {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 12px 6px 6px;
+  gap: 0;
+  --menu-width: 32px;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  background: var(--ui-surface-card);
+}
+.file[data-pdf] .open { padding: 8px 0 8px 10px; font-size: var(--chat-font-size); }
+.file[data-pdf] .action, .file[data-pdf] > button[aria-haspopup] {
+  height: 30px;
+  color: var(--ui-color-body);
+}
+.file[data-pdf] .action {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  padding-left: 10px;
+  flex: none;
+}
+.file[data-pdf] .action::after {
+  content: '';
+  position: absolute;
+  inset: 0 calc(-1 * var(--menu-width)) 0 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  pointer-events: none;
+}
+.file[data-pdf] > button[aria-haspopup] { width: var(--menu-width); border-radius: 0 9px 9px 0; }
+.pdfIcon { display: grid; justify-items: center; flex: none; color: var(--ui-color-danger); }
+.pdfIcon b { font: 700 9px/1 var(--ui-font-mono); }
 .file [role=alert] { width:100%; overflow-wrap:anywhere; color:var(--ui-color-danger); }

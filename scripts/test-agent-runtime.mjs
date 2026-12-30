@@ -112,6 +112,88 @@ test('online agent previews public text before completion without committing too
   assert.deepEqual(steps, ['先检查文件。'])
   assert.deepEqual(tokens, ['已完成。'])
 })
+test('a text-only PDF draft is redirected once, never previewed, and only its short receipt is emitted', async () => {
+  const tokens = [], steps = [], previews = []
+  const file = path.join(os.tmpdir(), 'weekly.pdf')
+  const args = { title: '周报', content: '完整正文'.repeat(100), filePath: file }
+  let round = 0, writes = 0
+  const local = createTsLoader({
+    electron: { app: { getPath: () => os.tmpdir(), isPackaged: true } },
+    './tools': { allTools: [{ name: 'generate_pdf' }] }, './rag': {},
+    './tools/policy': { summarizeToolPolicies: () => '' },
+    './runtime/trace': { recordTrace: noop }, './runtime/logger': { writeAppLog: noop },
+    './artifactValidation': {
+      artifactPathFromToolResult: name => name === 'generate_pdf' ? file : null,
+      verifyTaskArtifacts: async () => ({ checks: [{ path: file, ok: true, pages: 3 }] }),
+    },
+    './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async ({ tools, onContent }) => {
+      if (++round === 1) {
+        onContent(args.content)
+        return { content: args.content, toolCalls: [] }
+      }
+      if (round === 2) {
+        assert.deepEqual(Array.from(tools, t => t.function.name), ['generate_pdf'])
+        return { content: '我会整理成周报。', toolCalls: [call('report', args, 'generate_pdf')] }
+      }
+      onContent(args.content)
+      return { content: args.content, toolCalls: [] }
+    } },
+    './runtime/ToolExecutor': { executeTool: async (name, input) => {
+      assert.equal(name, 'generate_pdf')
+      assert.equal(input.content, args.content)
+      writes++
+      return { result: 'PDF 已生成：' + file, args: input }
+    } },
+  })
+  const agent = local('src/main/agent.ts')
+  agent.applyModelSettings({ agentProvider: 'openai-compatible' })
+  await agent.chatWithAgent([], '根据已有资料生成 PDF 周报', text => tokens.push(text), noop, noop, undefined, null, undefined,
+    { onPreview: text => previews.push(text), onStep: text => steps.push(text) })
+  assert.equal(writes, 1)
+  assert.deepEqual(steps, ['我会整理成周报。'])
+  assert.deepEqual(previews, [])
+  assert.deepEqual(tokens, ['**3 页 PDF 报告已生成。**\n\n报告主题为《周报》。'])
+})
+
+test('parallel research leaves one call for PDF delivery even if the batch exceeds its budget', async () => {
+  let reads = 0, writes = 0, round = 0
+  const file = path.join(os.tmpdir(), 'research.pdf')
+  const local = createTsLoader({
+    electron: { app: { getPath: () => os.tmpdir(), isPackaged: true } },
+    './tools': { allTools: [{ name: 'fetch_url' }, { name: 'generate_pdf' }] }, './rag': {},
+    './tools/policy': { summarizeToolPolicies: () => '' },
+    './runtime/trace': { recordTrace: noop }, './runtime/logger': { writeAppLog: noop },
+    './artifactValidation': {
+      artifactPathFromToolResult: name => name === 'generate_pdf' ? file : null,
+      verifyTaskArtifacts: async () => ({ checks: [{ path: file, ok: true, pages: 2 }] }),
+    },
+    './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async ({ tools }) => {
+      if (!round++) return { content: '我会核对来源。', toolCalls: Array.from({ length: 25 }, (_, i) =>
+        call('read-' + i, { url: 'https://example.org/' + i }, 'fetch_url')) }
+      assert.deepEqual(Array.from(tools, t => t.function.name), ['generate_pdf'])
+      return { content: '我会生成报告。', toolCalls: [
+        call('pdf', { title: '周报', content: '[原文](https://example.org/1)', filePath: file }, 'generate_pdf'),
+      ] }
+    } },
+    './runtime/ToolExecutor': { executeTool: async (name, args) => {
+      if (name === 'fetch_url') {
+        reads++
+        return { result: '网页标题: 新闻\n链接: ' + args.url + '\n正文: ' + '报告中的更新'.repeat(20), args }
+      }
+      writes++
+      return { result: 'PDF 已生成：' + file, args }
+    } },
+  })
+  const agent = local('src/main/agent.ts')
+  agent.applyModelSettings({ agentProvider: 'openai-compatible' })
+  const output = await agent.chatWithAgent([], '调研产品更新，生成 PDF 周报', noop, noop, noop)
+  assert.equal(reads, 23)
+  assert.equal(writes, 1)
+  assert.equal(round, 2)
+  assert.match(output, /2 页 PDF 报告已生成/)
+  assert.doesNotMatch(output, /尚未通过核对/)
+})
+
 test('silent steps summarize actual prior web receipts without leaking tool payloads', () => {
   const { stepNote } = load('src/main/runtime/chatPreview.ts')
   const page = '搜索关键词: robot\n1. 新闻\nhttps://example.org/news'
