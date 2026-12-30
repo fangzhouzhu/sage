@@ -99,7 +99,10 @@ export function replyActivity(message: Pick<Message, 'toolCalls' | 'toolResults'
       modelResult = run.result
       const preview = publicNote(model?.preview)
       if (!preview) continue
-      if (index === calls.length - 1 && message.isStreaming && !answer) {
+      // The last round can be replaced by the checked final answer. Never
+      // replay its unverified draft as a completed intermediate step.
+      if (index === calls.length - 1 && answer) continue
+      if (index === calls.length - 1 && message.isStreaming) {
         draft = preview
       } else if (!answer.startsWith(preview) && preview !== previousNote) {
         items.push({ index, note: preview })

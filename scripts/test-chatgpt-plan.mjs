@@ -19,6 +19,16 @@ test('only nonempty model deltas renew the ChatGPT stream deadline', async () =>
   assert.deepEqual(progress, [[2, ''], [8, 'answer']])
   assert.equal(activity, 3)
 })
+test('a streaming draft announces only a tool name and cannot execute an incomplete call', async () => {
+  const drafts = []
+  await assert.rejects(readPlanStream(SSE([
+    { type:'response.output_item.added', item:{type:'message'} },
+    { type:'response.output_item.added', item:{type:'function_call',name:'generate_pdf'} },
+    { type:'response.function_call_arguments.delta', delta:'private report data' },
+  ]), {onToolDraft:(...args)=>drafts.push(args)}), /未完成/)
+  assert.deepEqual(drafts, [['generate_pdf']])
+})
+
 test('ChatGPT Plan uses public Responses input and stateless streaming, retains tool history, omits unsupported parameters',()=>{
   const body=json(buildPlanBody('gpt-test',[{role:'system',content:'rules'},{role:'user',content:'hello'},{role:'assistant',tool_calls:[{id:'call1',type:'function',function:{name:'probe',arguments:'{}'}}]},{role:'tool',tool_call_id:'call1',content:'OK'}],[{type:'function',function:{name:'probe',description:'probe',parameters:{type:'object',properties:{}}}}]))
   assert.equal(body.store,false);assert.equal(body.stream,true);assert.equal(body.instructions,'rules')

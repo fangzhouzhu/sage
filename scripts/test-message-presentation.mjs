@@ -41,6 +41,7 @@ test('public introductions survive round completion and commands without duplica
   assert.equal(render().draft, '页面已生成')
   message.isStreaming = false
   assert.deepEqual(notes('页面已生成。'), [intro, '接下来检查布局。'])
+  assert.deepEqual(notes('检查未通过。'), [intro, '接下来检查布局。'])
   assert.deepEqual(notes(''), [intro, '接下来检查布局。', '页面已生成'])
   assert.doesNotMatch(JSON.stringify(render().items), /private/)
 })

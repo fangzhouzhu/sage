@@ -701,6 +701,33 @@ test('chat artifact verification reports the file and short failure without comm
   assert.ok(env.events.some(([type,,result]) => type === 'result' && result.output?.includes('ERR_ACCESS_DENIED')))
 })
 
+test('chat delivery keeps a verified script summary without promoting it to a project test or build', async () => {
+  for (const [claim, expected] of [
+    ['沙箱中的计算逻辑测试均已通过。尚未进行真实浏览器测试。', /沙箱中的计算逻辑测试均已通过/],
+    ['项目单元测试全部通过。', /尚未确认项目测试通过/],
+    ['项目构建成功。', /尚未确认构建通过/],
+  ]) {
+    const env = environment([
+      commandReply('create', {command:'create_file', filePath:'tool.html', stdin:'<html><body>OK</body></html>'}),
+      commandReply('verify', {command:'node -', stdin:'console.log(1)', purpose:'verify'}),
+      '已创建工具。' + claim,
+    ], {
+      './browserCheck': {previewLocalHtml: async () => '已检查静态布局'},
+      './runtime/projectCommandRunner': {
+        async runProjectCommand(command, options) {
+          if (options.native) return env.load('src/main/runtime/projectCommandRunner.ts').runProjectCommand(command, options)
+          return { status:'completed', durationMs:3, exitCode:0, output:'1' }
+        }
+      }
+    })
+    const root = env.load('src/main/runtime/workspaces.ts').conversationWorkspace('chat')
+    const {answer} = await env.run({root,message:'创建一个离线 HTML 工具'})
+    assert.match(answer, expected)
+    assert.doesNotMatch(answer, /项目单元测试全部通过|项目构建成功/)
+    if (claim.startsWith('沙箱')) assert.doesNotMatch(answer, /版本 |回执| ms/)
+  }
+})
+
 test('ordinary file requests reuse an isolated conversation workspace while normal questions do not route to commands', async () => {
   const env = environment([
     commandReply('write', { command: setupFile, stdin: '<html></html>', filePath: 'index.html' }),

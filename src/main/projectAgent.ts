@@ -223,6 +223,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
   let stopReason = '';
   let published = '';
   let draft = checkpoint?.draft;
+  const conversation = isConversationWorkspace(root);
   const finish = async (content: string, status: 'completed' | 'cancelled' | 'partial' | 'failed' = 'completed') => {
     await verification.revalidate();
     if (verification.active && verification.pending.length) {
@@ -232,11 +233,16 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
         (stopReason.includes('重复操作') ? '重复的检查已停止。' : stopReason || '以下检查尚未全部通过。') +
         '\n\n' + verification.report();
     } else if (verification.latest.size) {
-      const checks = [...verification.plan.keys()];
-      if ((!checks.some(name => name.includes('test')) && /(?:测试|单测).{0,10}(?:通过|成功)|tests? passed/i.test(content)) ||
-          (!checks.some(name => name.includes('build')) && /构建.{0,10}(?:通过|成功)|build (?:passed|succeeded)/i.test(content)))
-        content = '未获得模型所称的全部检查回执。' + (checks.length ? '' : '\n' + verification.report());
-      if (verification.plan.size) content += '\n\n' + verification.report();
+      const missing = verification.missingClaim(content);
+      if (missing) {
+        const files = [...(currentProjectChanges()?.values() ?? [])].map(change => change.relativePath);
+        const saved = files.length ? '已记录 ' + files.length + ' 个文件的变更。' : '';
+        content = saved + '尚未确认' + missing + '通过。';
+      }
+      // A successful conversational check already has an expandable receipt.
+      // Keep the detailed report for projects, missing or outdated evidence.
+      if (missing || (verification.plan.size && (!conversation || [...verification.latest.values()].some(r => r.status !== 'passed'))))
+        content += '\n\n' + verification.report();
     }
     if (draft) {
       status = 'partial';
@@ -261,10 +267,9 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     }
   }
   const execution = projectExecution(root, true);
-  const conversation = isConversationWorkspace(root);
   const access = [
     execution && projectApprovalMode() && !conversation ? 'Windows 项目需要已安装的 JS 依赖或构建后测试时可用 workspace_check npm run build && npm test，仅支持可拆解的 Node 脚本，共享临时 dist，无网络或子进程，不写回。' : '',
-    conversation ? progressPrompt + '若无法同时返回正文，用首个工具的 progress 参数说明。不要重复或展示命令。' : '',
+    conversation ? progressPrompt + '若无法同时返回正文，用首个工具的 progress 参数说明。不要重复或展示命令。交付文件后用两三句话概括用途、代表性检查结果和限制。除非用户要求，不逐个列出用例、功能或检查日志。区分沙箱脚本检查和完整项目测试。' : '',
     answerPrompt(options.message, options.model),
     '应用会自动展示已改动文件的成果卡片和预览入口。最终回复简述成果、验证情况和限制，不单列重复文件链接，不提示双击、下载或用浏览器打开。',
     execution && ['auto', 'ask'].includes(projectApprovalMode() ?? '') ?
@@ -697,6 +702,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
     const activity = { label, startedAt, finalizing, explorationRounds, firstEditMs, ...fileReads.stats() };
     options.onToolCall('project_model_round', { ...activity, phase: finalizing ? '正在总结已有结果' : label });
     let lastProgress = 0;
+    let preparingFile = false;
     let lastPreview = '';
     let partialContent = '';
     const progress = (characters: number, content = '', status?: string) => {
@@ -720,7 +726,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
       const preview = finalizing || verification.pending.length ? '' : publicPreview(summaryBody(body));
       lastPreview = preview;
       options.onToolCall('project_model_progress', { ...activity, preview, characters,
-        phase: status ?? (finalizing ? '正在总结已有结果' : preview ? '正在回复' : characters ? '正在准备操作' : '正在思考') });
+        phase: status ?? (finalizing ? '正在总结已有结果' : preview ? '正在回复' : preparingFile ? '正在编写文件内容' : characters ? '正在准备操作' : '正在思考') });
     };
     let response: Result;
     let retries = 0;
@@ -755,6 +761,9 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
         if (!local) return invokeOpenAICompatibleChat({
           settings: connection(options.provider, options.settings), model: options.model, messages: modelMessages, tools: textOnly ? undefined : roundTools,
           maxTokens, preserveMessages: true, signal, onProjectProgress: progress,
+          onToolDraft(name) {
+            preparingFile = ['create_file', 'stage_file', 'replace_text', 'apply_patch'].includes(name);
+          },
           onRetry: notice => {
             retries++;
             progress(0, '', '连接重试 ' + (notice.attempt + 1) + '/' + notice.limit);

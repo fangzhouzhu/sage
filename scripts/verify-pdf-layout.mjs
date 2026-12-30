@@ -105,8 +105,11 @@ app.whenReady().then(async () => {
     for (const fixture of ${JSON.stringify(fixtures)}) {
       let review;
       const pdf = await pdfReviewer.run(value => { review = value }, () => renderPdfReport(fixture.title, fixture.content));
-      if (!review?.pages || review.images.length !== review.pages || review.images.some(({src, page}, i) =>
-          page !== i + 1 || nativeImage.createFromDataURL(src).getSize().width !== 216)) throw new Error('Missing PDF page images');
+      if (!review?.pages || review.images.length !== review.pages || review.images.some(({src, page}, i) => {
+        const {width, height} = nativeImage.createFromDataURL(src).getSize();
+        const ratio = Math.max(width, height) / Math.min(width, height);
+        return page !== i + 1 || width !== 216 || Math.abs(ratio - Math.SQRT2) > 0.02;
+      })) throw new Error('Missing or distorted A4 page images');
       console.log('Checked page images:', review.pages, 'links:', review.links);
       fs.writeFileSync(path.join(${JSON.stringify(output)}, fixture.file), pdf);
       if (BrowserWindow.getAllWindows().length) throw new Error('Print window leaked');

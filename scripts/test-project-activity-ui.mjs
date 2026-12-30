@@ -315,6 +315,10 @@ function Fixture() {
       command({ command: 'old-command' }), command({ command: 'interrupted' }),
     ],
     toolResults: [result('run_project_script', { ...completed, output: '文件读取成功（第 2–4 行）\n旧记录' }), result('run_project_command', '旧版错误详情')] }
+  if (mode.startsWith('cjk-label')) return <main style={{width:310}}>
+    <MessageBubble isLast message={{id:'cjk',role:'assistant',isStreaming:mode.endsWith('live'),
+      content:'**核对结果：**数据一致。\n\n\x60**代码：**原样\x60\n\n\\*\\*转义：\\*\\*原样'}} />
+  </main>
   if (mode === 'verified-page') return <main style={{width:310}}>
     <button id="before">前置按钮</button>
     <MessageBubble projectMode isLast onPreviewFile={file=>window.previewed=file.filePath} message={{id:'verified',role:'assistant',durationMs:4000,
@@ -551,7 +555,7 @@ app.whenReady().then(async () => {
           assert.equal(await js(line+'.getBoundingClientRect().height'), initial)
         }
         await mode('research-thinking')
-        assert.match(await js('document.body.innerText'),/我会先确认.*已搜索网页 4 次.*有两条报道.*已读取网页 1 次.*正在思考/s)
+        assert.match(await js('document.body.innerText'),/我会先确认.*已搜索网页 4 次（1 次失败）.*有两条报道.*已读取网页 1 次.*正在思考/s)
         assert.doesNotMatch(await js('document.body.innerText'), /用时|私有内容|长检索词/)
         await js('scrollTo(0,0)')
         await win.webContents.capturePage()
@@ -576,7 +580,7 @@ app.whenReady().then(async () => {
         assert.match(await js('document.body.innerText'), /用时 1分钟 5秒.*6 页 PDF 报告已生成.*AI Agent 周报.pdf.*打开/s)
         assert.ok(await js('document.activeElement === '+panel+'.firstElementChild'))
         await press('Enter',13)
-        assert.match(await js('document.body.innerText'), /我会先确认.*已搜索网页 4 次.*有两条报道.*生成 PDF.*6 页 PDF/s)
+        assert.match(await js('document.body.innerText'), /我会先确认.*已搜索网页 4 次（1 次失败）.*有两条报道.*生成 PDF.*6 页 PDF/s)
         assert.ok(await visible('已检查 6 页 PDF'))
         await js('document.querySelector("[alt*=页]").scrollIntoView({block:"center"})')
         await win.webContents.capturePage()
@@ -874,6 +878,12 @@ app.whenReady().then(async () => {
     await mode('chat-empty')
     assert.equal(await visible('未收到回复正文'), true)
     assert.ok(await js('!!document.querySelector("button[aria-label=重试]")'))
+    for (const state of ['cjk-label-live','cjk-label-done']) {
+      await mode(state)
+      assert.equal(await js('document.querySelector(".markdown-body strong")?.textContent'), '核对结果：')
+      assert.ok(await visible('**代码：**原样'))
+      assert.ok(await visible('**转义：**原样'))
+    }
     await mode('verified-page')
     assert.equal(await js(panel + '.open'), false)
     assert.equal(await js('document.querySelectorAll(".markdown-body button, .markdown-body a").length'), 0)

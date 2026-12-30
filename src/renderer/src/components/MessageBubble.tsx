@@ -8,7 +8,7 @@ import { withMessageBlocks } from './MessageBlocks'
 import type { PreviewTarget } from '../../../shared/preview'
 import { FormTextarea } from './FormField'
 import React, { useRef } from 'react'
-import StreamingMarkdown from './StreamingMarkdown'
+import StreamingMarkdown, { remarkCjkLabels } from './StreamingMarkdown'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import type { DocumentAttachment, ImageAttachment } from '../../../preload'
@@ -466,7 +466,7 @@ function SavedReply({ message, onCopy, index }: Pick<Props, 'message' | 'onCopy'
       {!interactive ? <p>{version.content}</p> : expanded && <UIMessage.Provider key={index} value={{ id: message.id, answerView: version.answerView, openUIState: message.openUIState, version: index }}>
         <div className="markdown-body">
           {nativeUI.test(version.content) ? <OpenUISurface code={version.content} />
-            : <ReactMarkdown remarkPlugins={[remarkGfm]} components={versionComponents}>{version.content}</ReactMarkdown>}
+            : <ReactMarkdown remarkPlugins={[remarkGfm, remarkCjkLabels]} components={versionComponents}>{version.content}</ReactMarkdown>}
         </div>
       </UIMessage.Provider>}
     </div>
@@ -771,7 +771,7 @@ const MessageBubble: React.FC<Props> = ({
               <AttachmentGallery attachments={attachments} onReuse={onAttachmentsReuse} />
               <CitationContext.Provider value={citationContext}>
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
+                remarkPlugins={[remarkGfm, remarkCjkLabels]}
                 urlTransform={(href) => preserveMarkdownHref(href)}
                 components={{
                   img({ src = '', alt = '', ...props }) {

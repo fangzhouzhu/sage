@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createTsLoader } from './lib/load-typescript.mjs'
 
+test('page titles decode numeric punctuation without injecting line breaks or invalid Unicode', () => {
+  const { decodeHtmlEntities } = createTsLoader()('src/main/tools/webText.ts')
+  assert.equal(decodeHtmlEntities('更新 &#8212; &#x4E2D;&#25991;'), '更新 — 中文')
+  assert.equal(decodeHtmlEntities('&#10;&#xD800;&#9999999;'), '&#10;&#xD800;&#9999999;')
+})
+
 function fixture(respond) {
   const requests = []
   const load = createTsLoader({ '../runtime/toolPermissions': { isToolAllowed: () => false } }, { fetch: async (raw, options) => {

@@ -14,7 +14,11 @@ async function inspect() {
       for (let i = 0; i < pages; i++) {
         const page = document.getPage(i)
         try {
-          const { data, width, height } = await page.render({ width: 216 })
+          // PDFium leaves an omitted dimension at its original size.
+          const { originalWidth, originalHeight } = page.getOriginalSize()
+          const { data, width, height } = await page.render({
+            width: 216, height: Math.round(216 * originalHeight / originalWidth),
+          })
           // Exclude the page number. An invisible text layer alone cannot
           // establish that a printed page actually contains visible content.
           let ink = 0

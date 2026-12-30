@@ -388,6 +388,7 @@ function readCompletionMetadata(event: CompletionMetadata, nativeFinishReason?: 
 
 async function readProjectStream(
   response: Response, progress: ProjectProgress, onContent?: (text: string) => void, collectMetadata = false,
+  onToolDraft?: (name: string) => void,
 ) {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -442,6 +443,7 @@ async function readProjectStream(
           if (fragment.id) call.id = fragment.id;
           call.function.name += fragment.function?.name ?? '';
           const args = fragment.function?.arguments ?? '';
+          if (args && !call.function.arguments && call.function.name) onToolDraft?.(call.function.name);
           if (fragment.id || fragment.function?.name || args) toolProgress = true;
           call.function.arguments += args;
           argumentLength += args.length;
@@ -487,6 +489,7 @@ async function invokeTurn(options: {
   preserveMessages?: boolean;
   thinkingLevel?: ThinkingLevel;
   onProjectProgress?: ProjectProgress;
+  onToolDraft?: (name: string) => void;
   onRetry?: (notice: ModelRetryNotice) => void;
   signal?: AbortSignal;
 }): Promise<{ content: string; toolCalls: CompatibleToolCall[]; finishReason?: string; reasoningContent?: string; metadata?: CompatibleResponseMetadata }> {
@@ -555,10 +558,10 @@ async function invokeTurn(options: {
   }
 
   if (options.onContent && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
-    return readProjectStream(response, options.onActivity ?? (() => {}), options.onContent, true);
+    return readProjectStream(response, options.onActivity ?? (() => {}), options.onContent, true, options.onToolDraft);
   }
   if (options.onProjectProgress && response.body && response.headers.get('content-type')?.includes('text/event-stream')) {
-    return readProjectStream(response, options.onProjectProgress, undefined, true);
+    return readProjectStream(response, options.onProjectProgress, undefined, true, options.onToolDraft);
   }
   const data = (await response.json()) as CompletionMetadata & {
     choices?: Array<{

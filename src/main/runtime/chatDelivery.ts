@@ -45,18 +45,29 @@ function sourceSummary(sources: TaskEvidence[], includeTable: boolean) {
 
 // Delivery facts come from the verified file. Keep only a short scope or
 // aggregate table from the model, never a duplicate report or a path claim.
-function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: number, sources: TaskEvidence[], desktop?: string) {
+function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: number, sources: TaskEvidence[], desktop?: string, verified = true) {
   const [report] = reports.values()
   const saved = desktop && [...reports.keys()].every(file => path.relative(desktop, path.dirname(file)) === '')
   const label = reports.size === 1 ? pages + ' 页 PDF 报告' : reports.size + ' 份 PDF 报告'
   const heading = '**' + label + (saved ? '已保存到桌面。' : '已生成。') + '**'
   const summary = stripPrivateReasoning(draft).trim()
-    .replace(/^.{0,90}已(?:保存|生成|写入|导出).*?\n\s*/, '')
+    // Remove a repeated delivery acknowledgement without losing the scope
+    // or a limitation following it in the same sentence.
+    .replace(/^(?:已完成(?:联网)?(?:调研|研究|分析|检索)?(?:并|，)?|已)(?:保存|生成|写入|导出)了?\s*(?:\d+\s*页)?\s*(?:中文)?\s*PDF\s*(?:报告|简报|文件|文档)?\s*[，,。！!]\s*/i, '')
+    .replace(/^.{0,90}已(?:保存|生成|写入|导出)[^。\n]*[。.]\s*\n\s*/, '')
     .split(/\n\s*(?:#{1,6}\s|[-*+]\s|\d+[.、)]|\x60{3})/, 1)[0].trim()
   const compact = summary.length <= 240 && summary.split('\n').length <= 10 &&
     !/https?:|file:|[a-z]:[\\/]|\.pdf\b|\d+\s*页|已(?:保存|生成|写入|导出)|桌面|^\s*(?:#{1,6}\s|[-*+]\s|\d+[.、)]|\x60{3}|root\s*=)/im.test(summary)
   const title = report.title.replace(/\s+/g, ' ').slice(0, 80).replace(/[\[\]*`<>]/g, '')
-  const overview = compact && summary ? summary : reports.size === 1 && title ? '报告主题为《' + title + '》。' : ''
+  // If the final model turn only repeats a path, use a short introductory
+  // finding from the accepted report. Never extract a list, code or a link.
+  const lead = verified && reports.size === 1 && !(compact && summary)
+    ? stripPrivateReasoning(report.content).split(/^(?: {4}|\t| *\x60{3}| *~{3}| *[|>]| *[-+*]\s| *\d+[.、)]\s)/m, 1)[0].trim().split(/\r?\n/, 6)
+      .map(line => line.trim().replace(/\*\*/g, ''))
+      .find(line => line.length >= 15 && line.length <= 160 && /^[\p{L}\p{N}]/u.test(line) &&
+        /[。！？.!?]$/.test(line) && !/^\d+[.、)]|[|<>\[\]\x60*\\]|https?:|file:|\.pdf\b|已(?:保存|生成|写入|导出)/i.test(line))
+    : undefined
+  const overview = compact && summary ? summary : lead || (reports.size === 1 && title ? '报告主题为《' + title + '》。' : '')
   const location = desktop && !saved ? '未按要求保存到桌面。可从文件菜单查看实际位置。' : ''
   const coverage = sourceSummary(sources, !overview.includes('|'))
   return [heading, overview, coverage, location].filter(Boolean).join('\n\n')
@@ -77,9 +88,9 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
   const instruction = [
     strategy && describeTaskStrategy(strategy),
     strategy && '先确定范围与待核实的问题，收集至少 ' + strategy.minSources + ' 个原文来源，再对照资料整理结论。缺乏依据时说明缺口。',
-    strategy && '根据用户的问题选择一手来源，按需并行查阅、去重、比较和交叉核对。统一时间、单位和统计口径。区分事实、推断和待核实信息，不把搜索摘要或抓取时间当作原文证据。',
+    strategy && '若已知公开原文入口，首轮直接并行读取，缺少的资料再检索。按需去重、比较和交叉核对。统一时间、单位和统计口径。区分事实、推断和待核实信息，不把搜索摘要或抓取时间当作原文证据。',
     files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。若与用户要求的目录不同，明确说明实际位置和未完成的部分。不要重复写入。',
-    pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只用一两句概括这份报告实际覆盖的内容和关键发现，按需说明时间、数量或比较范围。应用会根据已读取原文汇总查阅来源，不要自行列出来源表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
+    pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只写一到两句，直接从报告的核心发现或建议开始，按需说明时间、数量或比较范围。不要用“已完成”“已生成”开头，不要加标题。应用会根据已读取原文汇总查阅来源，不要自行列出来源表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
   ].filter(Boolean).join('\n')
   return {
     instruction, strategy, strict, pdfOnly,
@@ -144,7 +155,7 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
           const pages = report.checks.reduce((sum, check) =>
             sum + (check.path && reports.has(check.path) ? check.pages ?? 0 : 0), 0)
           const desktop = /桌面|\bdesktop\b/i.test(prompt) ? (await import('electron')).app.getPath('desktop') : undefined
-          const summary = pdfSummary(issues.length ? '' : text, reports, pages, evidence, desktop)
+          const summary = pdfSummary(issues.length ? '' : text, reports, pages, evidence, desktop, !issues.length)
           return issues.length ? summary + '\n\n报告来源尚未通过核对。' + issues[0].slice(0, 160) : summary
         }
       }

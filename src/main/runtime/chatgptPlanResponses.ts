@@ -39,7 +39,7 @@ export async function planModels(ref:string){
   if(!response.ok)throw new Error('读取 ChatGPT 模型列表失败 (HTTP '+response.status+')，请检查授权和使用权限。');
   return parsePlanCatalog(await response.json());
 }
-type StreamOptions={onActivity?:()=>void;onContent?:(text:string)=>void;onProjectProgress?:(characters:number,publicContent?:string)=>void;signal?:AbortSignal;onRetry?:(notice:ModelRetryNotice)=>void};
+type StreamOptions={onToolDraft?:(name:string)=>void;onActivity?:()=>void;onContent?:(text:string)=>void;onProjectProgress?:(characters:number,publicContent?:string)=>void;signal?:AbortSignal;onRetry?:(notice:ModelRetryNotice)=>void};
 export async function readPlanStream(response:Response,options:StreamOptions={},scope?:{ref:string;model:string}){
   if(!response.body)throw new Error('ChatGPT 未返回流式响应。');
   const reader=response.body.getReader(), decoder=new TextDecoder();
@@ -53,6 +53,10 @@ export async function readPlanStream(response:Response,options:StreamOptions={},
     let event;
     try { event = JSON.parse(raw); } catch { throw new Error('ChatGPT 流事件格式无效。'); }
     if (!event || typeof event.type !== 'string') throw new Error('ChatGPT 流事件格式无效。');
+    // Only announce the tool category. The call itself must still be
+    // validated from the completed response before any action can run.
+    if (event.type === 'response.output_item.added' && event.item?.type === 'function_call' && typeof event.item.name === 'string')
+      options.onToolDraft?.(event.item.name);
     if (typeof event.delta === 'string' && event.delta.length &&
         /^response\.(output_text|refusal|reasoning_text|reasoning_summary_text|function_call_arguments)\.delta$/.test(event.type)) {
       options.onActivity?.();

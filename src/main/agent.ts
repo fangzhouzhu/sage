@@ -1379,6 +1379,10 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
         onActivity,
         maxTokens: retryTruncated ? 16384 : undefined,
         onContent,
+        onToolDraft(name) {
+          if (!onStep || signal?.aborted || !plan?.pdfOnly || name !== 'generate_pdf') return;
+          routeOverride?.onPreview?.('正在撰写 PDF 报告…');
+        },
         settings: getOnlineSettings(),
         model: route.model,
         messages: turnContext(messages, route.model, false, permittedTools, retryTruncated ? 16384 : 8192, goal),

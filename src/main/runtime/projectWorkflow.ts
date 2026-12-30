@@ -121,7 +121,7 @@ export async function verifyEdits(events: {
             /<(?:svg|body|main|div|article|section)\b/i.test(source)) {
           previews++;
           checks.push(label + ' ' + await previewLocalHtml(source, events.signal,
-            events.conversation ? src => thumbnails.push({ path: label, src }) : undefined));
+            events.conversation ? src => thumbnails.push({ path: label, src }) : undefined, 600));
           assertWorkspaceAccess(target);
         }
       } else {

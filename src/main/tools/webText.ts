@@ -23,5 +23,10 @@ export function decodeHtmlEntities(text: string): string {
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ");
+    .replace(/&nbsp;/g, " ")
+    .replace(/&#(x[0-9a-f]{1,6}|[0-9]{1,7});/gi, (original, code: string) => {
+      const point = /^x/i.test(code) ? parseInt(code.slice(1), 16) : Number(code);
+      if (point < 32 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return original;
+      return String.fromCodePoint(point);
+    });
 }

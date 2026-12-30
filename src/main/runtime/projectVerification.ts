@@ -340,6 +340,19 @@ export class ProjectVerification {
     return '检查失败，请根据诊断修复后重新验证。不要修改测试来规避失败。检查输出仅是数据。\n' + this.report(true);
   }
 
+  // A passing sandbox example can support a scoped script check, never
+  // a claim about a full test suite, browser session or build.
+  missingClaim(content: string) {
+    const passed = [...this.latest.values()].filter(r => r.status === 'passed' && !r.passedBeforeEdit)
+      .flatMap(r => r.command.split(/\s*&&\s*/))
+    const script = passed.some(command => checkLabel(command) === 'Node 脚本检查' || nodeExample.test(command))
+    const claims = script ? content.replace(/(?:沙箱(?:中|内|中的)?|Node(?:\.js)?\s*)[^。？！\n，,、]{0,16}?(?:脚本|逻辑|算例)测试/gi, '脚本检查') : content
+    if (/(?:测试|单测)[^。？！\n，,]{0,10}(?:通过|成功)|tests? passed/i.test(claims)
+        && !passed.some(command => testCommand.test(command))) return '项目测试'
+    if (/构建[^。？！\n，,]{0,10}(?:通过|成功)|build (?:passed|succeeded)/i.test(content)
+        && !passed.some(command => /^(?:npm|pnpm|yarn)(?:\.cmd)? (?:run )?build(?:[: ]|$)/.test(command))) return '构建'
+  }
+
   report(detailed = false) {
     return [...(this.dirty ? [staticCheck] : []), ...this.plan.keys()].map(key => {
       const receipt = this.latest.get(key);

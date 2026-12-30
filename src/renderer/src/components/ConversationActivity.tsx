@@ -230,6 +230,7 @@ function stepLabel(run: ProjectRun) {
     if (run.command?.startsWith('verify_html ')) return (done ? '已检查页面布局' : '检查页面布局')
     return (done ? '已运行 ' : '运行 ') + (run.input?.target || run.command || target)
   }
+  if (run.input?.command === 'list_files' && target === '项目根目录') return done ? '已查看工作目录' : '查看工作目录'
   return (done ? '已' : '') + run.operation.title + ' ' + (target === '项目根目录' ? '工作目录' : target)
 }
 
@@ -282,12 +283,16 @@ function operationName(item: OperationEntry) {
 
 function batchSummary(items: OperationEntry[], streaming: boolean) {
   const totals = new Map<string, number>()
-  let failures = 0, cancelled = 0, missing = 0
+  const failures = new Map<string, number>()
+  let cancelled = 0, missing = 0
   const pending: OperationEntry[] = []
   for (const item of items) {
     const state = 'kind' in item ? item.operation.status : item.result?.status
     if (state === 'skipped') continue
-    if (state === 'failed') failures++
+    if (state === 'failed') {
+      const name = operationName(item)
+      failures.set(name, (failures.get(name) ?? 0) + 1)
+    }
     if (state === 'cancelled') cancelled++
     if (operationPending(item) && streaming) pending.push(item)
     if (!streaming && (!state || state === 'missing')) missing++
@@ -305,12 +310,15 @@ function batchSummary(items: OperationEntry[], streaming: boolean) {
     return { labels: [progress, ...new Set(pending.map(operationText))], active }
   }
   const labels = [...totals].map(([name, n]) => {
+    const failed = failures.get(name) ?? 0
+    if (failed === n) return name + '失败' + (n > 1 ? ' ' + n + ' 次' : '')
+    if (failed) return '已' + name + ' ' + n + ' 次（' + failed + ' 次失败）'
     if (name === '运行命令') return '已运行 ' + n + ' 条命令'
     if (name === '搜索网页' || name === '读取网页') return '已' + name + ' ' + n + ' 次'
     return name + (n > 1 ? ' ' + n + ' 次' : '')
   })
   const summary = [
-    ...labels, failures && failures + ' 次失败', cancelled && '已取消', missing && '未记录结果',
+    ...labels, cancelled && '已取消', missing && '未记录结果',
   ].filter(Boolean).join(' · ')
   return { labels: [summary || '已跳过重复操作'] }
 }
@@ -413,7 +421,7 @@ function runningStatus({ activity: { model }, hasText }: Props, rows: Row[]) {
   }
   if (hasText) return '正在回复'
   if (!rows.length && !model) return '正在准备回复'
-  if (model?.phase === '正在准备操作') return model.phase
+  if (model?.phase === '正在准备操作' || model?.phase === '正在编写文件内容') return model.phase
   return '正在思考'
 }
 

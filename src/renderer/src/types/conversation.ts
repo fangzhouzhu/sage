@@ -150,7 +150,7 @@ export function recordToolCall(message: Message, toolName: string, input: unknow
     const last = calls.at(-1)
     if ((last?.input as { operation?: string })?.operation !== 'verify_changes' || !Array.isArray(input)) return message
     const images = input.slice(0, 3).filter(item => typeof item?.path === 'string' &&
-      typeof item.src === 'string' && item.src.length <= 44_000 && item.src.startsWith('data:image/jpeg;base64,'))
+      typeof item.src === 'string' && item.src.length <= 171_000 && /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(item.src))
     return { ...message, layoutPreview: { index: calls.length - 1, images } }
   }
   if (toolName !== 'project_model_progress') return { ...message, toolCalls: [...calls, { toolName, input, ...(callId && { callId }) }] }
