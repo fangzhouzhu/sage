@@ -64,7 +64,7 @@ test('PDF delivery checks citations inside the file input and keeps chat focused
   const brief = '这份报告对比了两家公司的新产品。'
   assert.match(await plan.finish('已生成。', assert.fail), /文件验收未通过/)
   await plan.receipt('generate_pdf', receipt, { title: '新品对比', content })
-  assert.equal(await plan.finish(brief, assert.fail), '**2 页 PDF 报告已保存到桌面。**\n\n' + brief)
+  assert.equal(await plan.finish(brief, assert.fail), '**2 页 PDF 报告已保存到桌面。**\n\n' + brief + '\n\n本次查阅了 one.example、two.example 的 2 篇原文。')
   const verbose = await plan.finish('已生成 99 页 PDF。\n' + '1. 逐条详情\n'.repeat(40), assert.fail)
   assert.match(verbose, /2 页 PDF.*桌面[\s\S]*新品对比/)
   assert.doesNotMatch(verbose, /99 页|逐条详情|https:/)

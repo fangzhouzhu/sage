@@ -13,7 +13,9 @@ import { writeAppLog } from './runtime/logger';
 import { AgentRuntime, isMutation, newRun, parseArguments, validBatch } from './runtime/agentRuntime';
 import type { CompatibleToolCall } from './openaiCompatible';
 import { currentProjectRoot, contextNotes } from './runtime/projectContext';
-import { createChatPreview, progressPrompt, stepNote } from './runtime/chatPreview';
+import { pdfReviewer } from './runtime/pdfReview';
+import { createTurnPlan, planTool, planPrompt } from './runtime/turnPlan';
+import { createChatPreview, progressPrompt } from './runtime/chatPreview';
 import { chatWithProjectAgent } from './projectAgent';
 import { filterAllowedTools, describeAllowedTools, getToolPermissions, isToolAllowed, requiresToolConfirmation, withToolPermissions } from './runtime/toolPermissions';
 import { createAssistantTextStream, markTruncatedReply, splitTruncatedReply, stripPrivateReasoning } from '../shared/assistantText';
@@ -941,7 +943,6 @@ function detectLocalSystemToolCall(
 async function preCallTools(
   history: ChatMessage[], userMessage: string,
   runBatch: (calls: CompatibleToolCall[], append: (id: string, content: string) => void, introduction?: string) => Promise<void>,
-  prepareResearch = false,
 ): Promise<PreCalledResult[]> {
   const results: PreCalledResult[] = [];
   const run = async (toolName: string, ...inputs: Record<string, unknown>[]) => {
@@ -953,19 +954,6 @@ async function preCallTools(
     let next = 0;
     await runBatch(calls, (_, result) => results.push({ toolName, args: inputs[next++], result }));
   };
-  if (prepareResearch) {
-    const args = { command: 'Get-Date' };
-    await runBatch([{ id: 'precall_0', type: 'function', function: {
-      name: 'run_project_command', arguments: JSON.stringify(args),
-    } }], (_, result) => results.push({ toolName: 'run_project_command', args, result }),
-    /pdf/i.test(userMessage) ? '我会先确认日期范围，核对原文后把详细内容整理成 PDF。' : '我会先确认日期范围，再核对原始来源。');
-    if (/github/i.test(userMessage) && /热门|热榜|周榜|trending/i.test(userMessage) &&
-        /(?:最近|过去|近)\s*[7七]\s*天|周榜|weekly/i.test(userMessage) &&
-        !/仅限|只查|日榜|月榜|不要|不用|无需|禁止|https?:\/\//i.test(userMessage) && isToolAllowed('fetch_url')) {
-      await run('fetch_url', { url: 'https://github.com/trending?since=weekly', publicOnly: true, maxLength: 10000 });
-    }
-    return results;
-  }
   const local = detectLocalSystemToolCall(userMessage, history);
   const url = userMessage.match(/https?:\/\/[^\s）\)。，！？]+/)?.[0];
   const expression = extractMathExpression(userMessage);
@@ -1185,8 +1173,11 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     if (reservePdf() || requestedPdf) return name === 'generate_pdf' && needsPdf()
     return !checkingSources || isWebRead(name)
   }
+  const onStep = !plan?.strict ? routeOverride?.onStep : undefined;
+  const progress = onStep && createTurnPlan(onStep);
+  const allowPlan = !!(progress && routeOverride?.session && !webOnly);
   const toolsForRound = () => filterAllowedTools(OPENAI_COMPATIBLE_TOOLS, tool => tool.function.name)
-    .concat(research ? [research.definition] : [])
+    .concat(research ? [research.definition] : [], allowPlan ? [planTool] : [])
     .filter(tool => toolAllowed(tool.function.name))
   const requestMissingWork = (messages: CompatibleMessage[], draft: string) => {
     if (!plan || requestedPdf || runtime.state.round >= limits.rounds || runtime.state.calls >= limits.calls ||
@@ -1208,6 +1199,8 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const dispatch = async (call: CompatibleToolCall, defer = false) => {
     if (cancelled) return '工具调用已取消。';
     const name = call.function.name;
+    if (name === 'pdf_page_review') return '页面检查记录只能来自本机排版器。'
+    if (name === 'update_plan') return '计划只能作为一批操作的第一项，且须使用当前开放的工具。'
     if (name === 'run_project_command' && !research) return '当前入口不允许执行命令。'
     if (!toolAllowed(name)) return requestedPdf || reservePdf() ? '仅保留所需的 PDF 生成操作，不要重复写入。' : '补查来源时只允许搜索和读取网页。'
     if (name === 'web_search' && plan?.strategy && ++searches > plan.strategy.budget.searches)
@@ -1223,6 +1216,9 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       }
       if (name === 'fetch_url' && (research || plan?.strategy)) args.publicOnly = true;
       if (!defer) onToolCall(name, args);
+      if (name === 'generate_pdf' && onStep) {
+        return pdfReviewer.run(review => onToolCall('pdf_page_review', review), () => executeTool(name, args, options));
+      }
       if (name !== 'fetch_url' || !args.publicOnly || !isToolAllowed(name) || requiresToolConfirmation(name))
         return executeTool(name, args, options);
       // Share identical in-flight reads only inside this turn. Keep retries
@@ -1240,7 +1236,8 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     }, {
       awaitCancellation: name === 'run_project_command',
       maxRepeats: !isMutation(name) && name !== 'read_file' ? 2 : undefined,
-      classify: value => value.status ?? 'completed',
+      classify: value => /^(?:联网搜索失败|网页抓取失败|生成 (?:PDF|PPT) 失败|工具执行失败)[:：]/.test(value.result)
+        ? 'failed' : value.status ?? 'completed',
     });
     const content = outcome.executed ? outcome.value.result : outcome.message;
     if (outcome.executed && outcome.status === 'completed') await plan?.receipt(name, content, outcome.value.args)
@@ -1248,13 +1245,18 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
     cancelled ||= outcome.status === 'cancelled';
     return content;
   };
-  const onStep = !plan?.strict ? routeOverride?.onStep : undefined;
   let previousResults: string[] = [];
   const runBatch = async (calls: CompatibleToolCall[], append: (id: string, content: string) => void, introduction = '') => {
     if (!validBatch(calls)) throw new Error('模型返回了无效或重复的工具调用，未执行这一批。');
-    if (onStep && calls.length) {
-      const note = stepNote(introduction, calls[0].function.name, previousResults, plan?.pdfOnly ? 140 : 600);
-      if (note) onStep(note);
+    if (progress && calls.length) {
+      // Planning is non-executable metadata. Consume it locally and pair the
+      // provider's ID without granting a capability or charging a tool call.
+      if (allowPlan && calls[0].function.name === 'update_plan' && toolAllowed('update_plan')) {
+        const [update, ...operations] = calls;
+        append(update.id, progress.update(parseArguments(update.function.arguments), runtime.state.steps ?? []));
+        calls = operations;
+      }
+      if (calls.length) progress.before(calls[0].function.name, introduction, previousResults);
       previousResults = [];
     }
     // Publish web receipts to their own UI rows immediately. The model and
@@ -1275,8 +1277,9 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       append(call.id, value);
     }, () => cancelled, name => !requiresToolConfirmation(name));
   };
-  const preResults = webOnly || (research && !plan?.strategy) ? [] : await preCallTools(history, userMessage, runBatch,
-    !!(research?.clock && plan?.strategy?.timeSensitive && !/https?:\/\//i.test(userMessage)));
+  // Keep the one-shot shortcut for simple local requests. Multi-step work
+  // starts with the model's own plan and the first independent operations.
+  const preResults = webOnly || research || (allowPlan && plan) ? [] : await preCallTools(history, userMessage, runBatch);
   signal?.throwIfAborted();
   const stop = () => { onToken('工具调用已取消。'); return '工具调用已取消。'; };
   if (cancelled) return stop();
@@ -1302,7 +1305,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   }
 
   history = prepareHistory(history,undefined,userMessage).recent;
-  if (!webOnly && !research && !hasUsableRecommendationEvidence(userMessage, preResults)) {
+  if (!webOnly && !research && !(allowPlan && plan) && !hasUsableRecommendationEvidence(userMessage, preResults)) {
     const safeReply = buildWeakEvidenceRecommendationReply();
     onToken(safeReply);
     return safeReply;
@@ -1311,7 +1314,11 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const basePrompt = webOnly
     ? [buildSystemPrompt(skill, { request: userMessage, model: route.model }), WEB_SEARCH_PROMPT].join("\n\n")
     : buildSystemPrompt(skill, { request: userMessage, model: route.model, enableTools: true });
-  const toolPrompt = [basePrompt, plan?.instruction, research?.instruction, onStep && progressPrompt].filter(Boolean).join('\n\n')
+  const toolPrompt = [basePrompt, plan?.instruction, research?.instruction, onStep && progressPrompt, allowPlan && planPrompt].filter(Boolean).join('\n\n')
+  const refreshProgress = (messages: CompatibleMessage[]) => {
+    const guidance = progress?.guidance(runtime.state.steps ?? []);
+    if (guidance) messages[0] = systemMessage(toolPrompt + '\n' + guidance);
+  };
   if (route.provider === "openai-compatible") {
     const summaryInstruction = buildRecommendationSummaryInstructionV2(userMessage);
     const messages: CompatibleMessage[] = [
@@ -1358,7 +1365,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       let streamed = false;
       // A report draft may become the PDF body. Only publish the short,
       // confirmed tool introductions and the verified delivery summary.
-      const preview = !stream && !plan?.strict && !plan?.pdfOnly && routeOverride?.onPreview
+      const preview = !stream && !plan?.strict && !plan?.pdfOnly && !plan?.strategy && routeOverride?.onPreview
         ? createChatPreview(routeOverride.onPreview, signal) : undefined;
       const onContent = (chunk: string) => {
         if (stream) {
@@ -1366,6 +1373,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
           stream.append(chunk);
         } else preview?.append(chunk);
       };
+      refreshProgress(messages);
       const permittedTools = toolsForRound();
       const response = await runtime.stream((signal, onActivity) => invokeOpenAICompatibleChat({
         onActivity,
@@ -1534,6 +1542,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   for (const _round of runtime.rounds(() => limits)) {
     signal?.throwIfAborted();
 
+    refreshProgress(messages)
     const permittedTools = toolsForRound()
     const view = turnContext(messages, route.model, true, permittedTools, 8192, localGoal);
     const response = await runtime.model(signal => standardTurn(ollamaBase + '/v1', route.model, view, permittedTools, signal)).catch((error: unknown) => {

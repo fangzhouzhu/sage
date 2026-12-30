@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { taskOutcome } from '../taskOutcome'
-import type { CodeChange, Task } from '../../../preload'
+import type { PreviewTarget } from '../../../shared/preview'
+import type { Task } from '../../../preload'
 import { stripPrivateReasoning } from '../../../shared/assistantText'
 import type { Message } from '../types/conversation'
 import {
@@ -15,7 +16,7 @@ import styles from './ConversationActivity.module.css'
 
 type Props = {
   message: Message
-  onPreviewFile?: (change: CodeChange) => void
+  onPreviewFile?: (change: PreviewTarget) => void
   activity: ReturnType<typeof replyActivity>
   duration?: number
   hasText: boolean
@@ -64,12 +65,20 @@ function describeOperation(run: NonNullable<ActivityItem['run']>, streaming: boo
 
 type Operation = ReturnType<typeof describeOperation>
 type Search = { index: number; operation: Operation; result?: string }
-type Row = { index: number; note: string } | { index: number; steps: ProjectRun[] }
+type OperationEntry = ProjectRun | (Search & { kind: 'search' | 'read' | 'tool' })
+type Row = { index: number; batch: OperationEntry[] }
+  | { index: number; review: { pages: number; links: number }; file?: string }
+  | { index: number; note: string } | { index: number; steps: ProjectRun[] }
   | Search | { index: number; reading: boolean; searches: Search[] }
 
-function groupSteps(items: ActivityItem[], streaming: boolean) {
+function groupSteps(items: ActivityItem[], streaming: boolean, compact: boolean) {
   const rows: Row[] = []
   const runs: ProjectRun[] = []
+  function appendOperation(item: OperationEntry) {
+    const previous = rows.at(-1)
+    if (previous && 'batch' in previous) previous.batch.push(item)
+    else rows.push({ index: item.index, batch: [item] })
+  }
   for (const { run, index, note } of items) {
     if (!run) {
       rows.push({ index, note })
@@ -81,10 +90,25 @@ function groupSteps(items: ActivityItem[], streaming: boolean) {
       if (run.toolName === 'web_search' || run.toolName === 'fetch_url') {
         if (/^(已达到搜索上限|工具预算已用尽|已跳过重复调用)/.test(run.result ?? '')) item.operation.status = 'skipped'
         const reading = run.toolName === 'fetch_url'
+        if (compact) {
+          appendOperation({ ...item, kind: reading ? 'read' : 'search' })
+          continue
+        }
         const previous = rows.at(-1)
         if (previous && 'searches' in previous && previous.reading === reading) previous.searches.push(item)
         else rows.push({ index, reading, searches: [item] })
-      } else rows.push(item)
+      } else {
+        if (compact && item.operation.status !== 'note') appendOperation({ ...item, kind: 'tool' })
+        else rows.push(item)
+        if (run.toolName === 'generate_pdf' && run.pdfReview) {
+          const file = /^PDF 已生成：([^\r\n]+\.pdf)(?=\r?\n|$)/i.exec(run.result ?? '')?.[1]
+          rows.push({ index, review: run.pdfReview, file })
+        }
+      }
+      continue
+    }
+    if (compact && !step.input?.operation && step.phase === 'terminal') {
+      appendOperation(step)
       continue
     }
     runs.push(step)
@@ -204,7 +228,7 @@ function stepLabel(run: ProjectRun) {
   if (run.input?.operation === 'write_file' && run.input.command === 'create_file') return (done ? '已创建 ' : '创建 ') + target
   if (run.phase === 'terminal' || run.input?.operation === 'verify_command') {
     if (run.command?.startsWith('verify_html ')) return (done ? '已检查页面布局' : '检查页面布局')
-    return (done ? '已运行 ' : '运行 ') + (run.command || target)
+    return (done ? '已运行 ' : '运行 ') + (run.input?.target || run.command || target)
   }
   return (done ? '已' : '') + run.operation.title + ' ' + (target === '项目根目录' ? '工作目录' : target)
 }
@@ -234,6 +258,120 @@ function ActionRow({ steps, message }: { steps: ProjectRun[]; message: Message }
           {first.input?.notice && <p>{first.input.notice}</p>}
           <CommandOutput command={first.command} result={first.result} />
         </>}
+    </div>
+  </details>
+}
+
+function operationPending(item: OperationEntry) {
+  return 'kind' in item ? item.operation.status === 'pending' : !item.result
+}
+
+function operationText(item: OperationEntry) {
+  if (!('kind' in item)) return '正在运行 ' + (item.label || item.command || '命令').split('\n')[0]
+  if (item.kind === 'tool') return item.operation.label + ' ' + item.operation.target
+  if (item.kind === 'search') return '正在搜索 ' + item.operation.target
+  try { return '正在查阅 ' + new URL(item.operation.target).hostname.replace(/^www\./, '') }
+  catch { return '正在读取网页' }
+}
+
+function operationName(item: OperationEntry) {
+  if (!('kind' in item)) return '运行命令'
+  if (item.kind === 'tool') return item.operation.label
+  return item.kind === 'search' ? '搜索网页' : '读取网页'
+}
+
+function batchSummary(items: OperationEntry[], streaming: boolean) {
+  const totals = new Map<string, number>()
+  let failures = 0, cancelled = 0, missing = 0
+  const pending: OperationEntry[] = []
+  for (const item of items) {
+    const state = 'kind' in item ? item.operation.status : item.result?.status
+    if (state === 'skipped') continue
+    if (state === 'failed') failures++
+    if (state === 'cancelled') cancelled++
+    if (operationPending(item) && streaming) pending.push(item)
+    if (!streaming && (!state || state === 'missing')) missing++
+    const name = operationName(item)
+    totals.set(name, (totals.get(name) ?? 0) + 1)
+  }
+  if (pending.length) {
+    const active = pending[0]
+    const action = operationName(active)
+    const total = totals.get(action)!
+    const count = pending.filter(item => operationName(item) === action).length
+    const verb = action === '计算器' ? '计算' : action === '单位换算' ? '换算单位' : action
+    const showCount = total > 1 || ('kind' in active && active.kind !== 'tool')
+    const progress = '正在' + verb + (showCount ? ' ' + (total - count) + '/' + total : '')
+    return { labels: [progress, ...new Set(pending.map(operationText))], active }
+  }
+  const labels = [...totals].map(([name, n]) => {
+    if (name === '运行命令') return '已运行 ' + n + ' 条命令'
+    if (name === '搜索网页' || name === '读取网页') return '已' + name + ' ' + n + ' 次'
+    return name + (n > 1 ? ' ' + n + ' 次' : '')
+  })
+  const summary = [
+    ...labels, failures && failures + ' 次失败', cancelled && '已取消', missing && '未记录结果',
+  ].filter(Boolean).join(' · ')
+  return { labels: [summary || '已跳过重复操作'] }
+}
+
+// Only the live, collapsed line changes. The receipt list stays in call order,
+// keyboard focus stays on the summary and screen readers hear a stable status.
+function OperationGroup({ items, message }: { items: OperationEntry[]; message: Message }) {
+  const [expanded, setExpanded] = useState(false)
+  const [turn, setTurn] = useState(0)
+  const { labels, active } = batchSummary(items, Boolean(message.isStreaming))
+  const rotating = !!active && !expanded
+  const ref = React.useRef<HTMLDetailsElement>(null)
+  React.useEffect(() => {
+    setTurn(0)
+    if (!rotating) return
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const timer = window.setInterval(() => {
+      if (document.hidden || motion.matches || document.documentElement.dataset.reduceMotion === 'true'
+          || ref.current?.matches(':hover, :focus-within')) return
+      setTurn(value => value + 1)
+    }, 2200)
+    return () => window.clearInterval(timer)
+  }, [rotating, active?.index])
+  const first = active ?? items[0]
+  const icon = !('kind' in first) ? 'terminal' : first.kind === 'read' ? 'globe' : first.kind === 'search' ? 'search' : 'code'
+  const label = labels[rotating ? turn % labels.length : 0]
+  return <details ref={ref} className={styles.searches} onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary aria-label={labels[0]}>
+      <AppIcon name={icon} size={15} />
+      <span className={styles.switcher} data-live={rotating || undefined} aria-hidden="true" title={label}>
+        <span key={label}>{label}</span>
+      </span>
+      <AppIcon name="chevronRight" size={13} />
+    </summary>
+    {expanded && <div className={styles.indent}>
+      {items.map(item => !('kind' in item)
+        ? <ActionRow key={item.index} steps={[item]} message={message} />
+        : item.kind === 'tool'
+          ? <ToolRow key={item.index} operation={item.operation} result={item.result} />
+          : <WebStep key={item.index} {...item.operation} result={item.result} reading={item.kind === 'read'} />)}
+    </div>}
+  </details>
+}
+
+function ReportPages({ row, message, onPreviewFile }: Pick<Props, 'message' | 'onPreviewFile'> & {
+  row: Extract<Row, { review: unknown }>
+}) {
+  const images = message.pageImages?.[row.index] ?? []
+  const { pages, links } = row.review
+  const label = '已检查 ' + pages + ' 页 PDF' + (links ? ' · ' + links + ' 个来源链接' : '')
+  if (!images.length) return <div className={styles.tool}><AppIcon name="image" size={15} />{label}</div>
+  return <details className={styles.action} open>
+    <summary><AppIcon name="image" size={15} />{label}<AppIcon name="chevronRight" size={13} /></summary>
+    <div className={styles.pages} role="group" aria-label="PDF 页面缩略图">
+      {images.map(({ page, src }) => {
+        const image = <img src={src} alt={'第 ' + page + ' 页'} />
+        return row.file && onPreviewFile
+          ? <button type="button" key={page} aria-label={'第 ' + page + ' 页，打开 PDF'} onClick={() => onPreviewFile({ filePath: row.file! })}>{image}</button>
+          : <React.Fragment key={page}>{image}</React.Fragment>
+      })}
+      {images.length < pages && <span>展示 {images.length} 页，共 {pages} 页</span>}
     </div>
   </details>
 }
@@ -328,7 +466,7 @@ export default function ConversationActivity(props: Props) {
   const hasDetails = Boolean(task?.steps.length || items.length)
   const expanded = hasDetails && open
   const visible = streaming || expanded
-  const { rows, runs } = React.useMemo(() => groupSteps(visible ? items : [], streaming), [visible, items, streaming])
+  const { rows, runs } = React.useMemo(() => groupSteps(visible ? items : [], streaming, inline), [visible, items, streaming, inline])
   const outcome = !streaming && !message.isError && !message.isStopped && modelResult
     ? readCommandResult(modelResult).taskStatus : undefined
   const heading = <>
@@ -348,6 +486,8 @@ export default function ConversationActivity(props: Props) {
   }
   const renderRow = (row: Row) => {
     if ('note' in row) return <div key={'note-' + row.index} className={styles.note}><StableMarkdown text={row.note} /></div>
+    if ('batch' in row) return <OperationGroup key={row.index} items={row.batch} message={message} />
+    if ('review' in row) return <ReportPages key={'report-' + row.index} row={row} message={message} onPreviewFile={onPreviewFile} />
     if ('searches' in row) return <SearchGroup key={row.index} searches={row.searches} reading={row.reading} compact={inline} />
     if ('operation' in row) return <ToolRow key={row.index} operation={row.operation} result={row.result} />
     return <React.Fragment key={row.index}>
@@ -356,7 +496,8 @@ export default function ConversationActivity(props: Props) {
     </React.Fragment>
   }
   const last = rows.at(-1)
-  const busy = last && ('searches' in last && last.searches.some(item => item.operation.status === 'pending')
+  const busy = last && ('batch' in last && last.batch.some(operationPending)
+    || 'searches' in last && last.searches.some(item => item.operation.status === 'pending')
     || 'operation' in last && ['pending', 'note'].includes(last.operation.status)
     || 'steps' in last && last.steps.some(step => !step.result))
   if (!hasDetails) {

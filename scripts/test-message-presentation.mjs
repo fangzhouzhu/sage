@@ -311,3 +311,17 @@ test('message creation time survives storage and legacy messages stay undated', 
   assert.equal(JSON.parse(JSON.stringify(toStoredMessage(message))).createdAt, message.createdAt)
   assert.equal(toStoredMessage({ id: 'old', role: 'assistant', content: 'hello' }).createdAt, undefined)
 })
+
+test('page snapshots belong only to their own print job and stay out of stored messages', () => {
+  const { recordToolCall, toStoredMessage } = createTsLoader()('src/renderer/src/types/conversation.ts')
+  const review = { pages: 2, links: 4, images: [{ page: 1, src: 'data:image/jpeg;base64,YWJj' },
+    { page: 2, src: 'https://invalid.local/pixel' }, { page: 3, src: 'data:image/jpeg;base64,AAAA' }] }
+  const empty = { id: 'turn', content: '' }
+  assert.equal(recordToolCall(empty, 'pdf_page_review', review), empty)
+  const message = recordToolCall(recordToolCall(empty, 'generate_pdf', {}), 'pdf_page_review', review)
+  assert.equal(message.pageImages[0].length, 1)
+  assert.equal(message.toolCalls.length, 1)
+  const stored = toStoredMessage(message)
+  assert.equal(stored.toolCalls[0].pdfReview.pages, 2)
+  assert.doesNotMatch(JSON.stringify(stored), /image\/jpeg|invalid\.local/)
+})

@@ -8,7 +8,12 @@ function publicProgress(text: string) {
   )[0].trim()
 }
 
-export const progressPrompt = '需要调用工具时，在同一轮的公开正文中先用一两句自然的话告诉用户要做什么，再发出工具调用。首次说明将如何完成用户的具体目标，后续每个步骤用实际结果说明新发现或遇到的限制以及接下来做什么。并行的一组操作合并说明。不要披露内部推理、输出参数或提前宣称成功。直接回答和最终答复无需预告。'
+export const progressPrompt = '先辨别用户要得到的结果、约束和验收方式。简单问题直接处理。多步工作按实际依赖拆成少数可验证的阶段，独立操作尽量并行。第一次操作前，用一两句自然的话说明具体目标、将怎样完成和怎样检查交付物，点出用户关心的范围或限制。同一阶段连续操作无需逐项播报。阶段变化时只说已确认的发现、遇到的限制和下一步。交付时简述实际覆盖的内容、依据与未完成项。不要展示参数、内部推理或提前宣称成功。'
+
+export function publicUpdate(text: string) {
+  const note = publicProgress(stripPrivateReasoning(text))
+  return note.length <= 220 && !/https?:\/\/|^\s*(?:[|#>*-]|\d+[.、)])|[\r\n]/m.test(note) ? note : ''
+}
 
 export function stepNote(content: string, name: string, previous: string[], maxLength = 600) {
   const note = publicProgress(stripPrivateReasoning(content))

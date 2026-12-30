@@ -84,7 +84,7 @@ test('Windows data scripts see only records, no workspace, child process or inhe
   assert.ok(JSON.parse(python.result).output.replaceAll('\r\n', '\n').includes(input), python.result)
 })
 
-test('interactive turn shows real date and weekly lookup before model, shares duplicate public reads, keeps script records local', async t => {
+test('interactive model plans before real date and weekly lookup, shares duplicate public reads, keeps script records local', async t => {
   const calls = [], steps = []
   let round = 0, source = ''
   const noop = () => {}
@@ -110,11 +110,22 @@ test('interactive turn shows real date and weekly lookup before model, shares du
     './openaiCompatible': { ...definitions, invokeOpenAICompatibleChat: async ({ tools, messages }) => {
       assert.ok(tools.some(tool => tool.function.name === 'run_project_command'))
       if (++round === 1) {
-        assert.match(messages.find(m => m.role === 'tool').content, /Get-Date/)
+        assert.ok(tools.some(tool => tool.function.name === 'update_plan'))
+        assert.ok(!messages.some(m => m.role === 'tool'))
+        return { content: '', toolCalls: [
+          call('plan', 'update_plan', { current: 1, steps: ['确认日期与发布记录', '汇总去重'], message: '我会先确认近 7 天的日期范围，再对照 GitHub 周榜和发布记录，汇总去重后的来源。' }),
+          call('date', 'run_project_command', { command: 'Get-Date' }),
+          call('weekly', 'fetch_url', { url: 'https://github.com/trending?since=weekly' }),
+        ] }
+      }
+      if (round === 2) {
+        assert.match(messages.find(m => m.tool_call_id === 'date').content, /Get-Date/)
+        assert.match(messages[0].content, /第 1\/2 阶段/)
         return { content: '核对原始发布记录。', toolCalls: ['a', 'b'].map(id =>
           call(id, 'fetch_url', { url: 'https://example.org/news#' + id, publicOnly: false })) }
       }
-      if (round === 2) return { content: '统计来源。', toolCalls: [
+      if (round === 3) return { content: '统计来源。', toolCalls: [
+        call('next', 'update_plan', { current: 2, message: '原始记录已取得。我会统计不同来源。' }),
         call('count', 'run_project_command', { command: 'node -', stdin: 'console.log(records.length)' })] }
       return { content: '参考 https://example.org/news', toolCalls: [] }
     } },
@@ -124,9 +135,11 @@ test('interactive turn shows real date and weekly lookup before model, shares du
   await agent.chatWithAgent([], '调研最近 7 天 GitHub 热门项目，整理来源', noop, noop, noop, undefined, null, undefined,
     { session: 'demo', researchChat: true, onStep: text => steps.push(text) })
   assert.deepEqual(calls, ['https://github.com/trending?since=weekly', 'https://example.org/news#a'])
-  assert.match(steps[0], /确认日期/)
+  assert.match(steps[0], /确认近 7 天的日期范围.*GitHub/)
   assert.equal((source.match(/公开网页内容/g) ?? []).length, 40)
-  assert.equal(round, 3)
+  assert.equal(steps.length, 2)
+  assert.match(steps[1], /统计不同来源/)
+  assert.equal(round, 4)
 })
 
 test('script budget and output truncation apply per turn and data is never shared across sessions', async t => {

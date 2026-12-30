@@ -1104,7 +1104,7 @@ ipcMain.handle(
     });
     const emitToolCall = (toolName: string, input: unknown, callId?: string) => {
       if (toolName === 'project_model_round') audit.round();
-      if (toolName === 'project_layout_preview' || toolName === 'project_model_progress' || toolName === 'project_model_round' || toolName === 'model_retry' || toolName === 'model_without_tools') {
+      if (toolName === 'pdf_page_review' || toolName === 'project_layout_preview' || toolName === 'project_model_progress' || toolName === 'project_model_round' || toolName === 'model_retry' || toolName === 'model_without_tools') {
         sendForRun('chat:tool-call', { conversationId: requestConversationId, toolName, input });
         return;
       }
@@ -2489,7 +2489,7 @@ async function handleSageAgentRequest(
     };
 
     const appendWechatToolCall = (toolName: string, input: unknown) => {
-      if (toolName === 'project_model_progress' || toolName === 'project_layout_preview') return;
+      if (toolName === 'pdf_page_review' || toolName === 'project_model_progress' || toolName === 'project_layout_preview') return;
       updateWechatBotMessage(assistantMessageId, (message) => ({
         ...message,
         toolCalls: [...(message.toolCalls ?? []), { toolName, input }],

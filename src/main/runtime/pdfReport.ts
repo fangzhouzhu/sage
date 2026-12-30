@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { reviewPages } from './pdfReview';
 import { inspectReport } from './pdfInspection';
 import { createReportHtml } from './reportTemplate';
 import { prepareReportImages } from './reportImages';
@@ -35,8 +36,16 @@ export async function renderPdfReport(title: string, content: string): Promise<B
           throwIfToolAborted();
           return pdf;
         };
+        const check = async (pdf: Buffer) => {
+          const issue = await inspectReport(pdf, report.links, signal);
+          if (issue) return issue;
+          // A missing preview must not lose a report that passed structural checks.
+          const visual = await reviewPages(pdf, report.links.size, signal).catch(error => { console.warn('PDF 页面预览未完成', error); return undefined; });
+          throwIfToolAborted();
+          return visual;
+        };
         const pdf = await print(report.html);
-        if (!await inspectReport(pdf, report.links, signal)) return pdf;
+        if (!await check(pdf)) return pdf;
         // One layout-only retry. Do not regenerate content, fetch images
         // again, or write an unverified first attempt.
         const compact = report.html.replace('</style>', `
@@ -45,7 +54,7 @@ export async function renderPdfReport(title: string, content: string): Promise<B
           a { word-break: break-all; }
         </style>`);
         const retry = await print(compact);
-        const issue = await inspectReport(retry, report.links, signal);
+        const issue = await check(retry);
         if (issue) throw new Error(issue);
         return retry;
       })(),

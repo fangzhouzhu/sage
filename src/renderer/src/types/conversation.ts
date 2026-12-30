@@ -30,13 +30,14 @@ export interface Message {
   attachments?: ImageAttachment[];
   documentAttachments?: DocumentAttachment[];
   task?: Task;
-  toolCalls?: { callId?: string; toolName: string; input: unknown }[];
+  toolCalls?: { callId?: string; toolName: string; input: unknown; pdfReview?: { pages: number; links: number } }[];
   toolResults?: { callId?: string; toolName: string; result: string }[];
   fileChanges?: CodeChange[];
   answerView?: import('../../../shared/answerView').AnswerView;
   openUIState?: Record<string, Record<string, unknown>>;
   // Live UI only. Excluded from stored messages and retry context.
   agentPreview?: string;
+  pageImages?: Record<number, { page: number; src: string }[]>;
   layoutPreview?: { index: number; images: { path: string; src: string }[] };
   modelInfo?: MessageModelInfo;
   ragContextId?: string;
@@ -132,6 +133,19 @@ export function recordToolCall(message: Message, toolName: string, input: unknow
   if (toolName === 'agent_preview') return typeof input === 'string' ? { ...message, agentPreview: input } : message
   if (message.agentPreview) message = { ...message, agentPreview: undefined }
   const calls = message.toolCalls ?? []
+  if (toolName === 'pdf_page_review') {
+    const last = calls.at(-1)
+    const review = input as { pages: number; links: number; images: { page: number; src: string }[] }
+    if (last?.toolName !== 'generate_pdf' || !Number.isSafeInteger(review?.pages) || review.pages < 1 ||
+        !Number.isSafeInteger(review.links) || review.links < 0 || !Array.isArray(review.images)) return message
+    const images = review.images.slice(0, 24).filter(item => Number.isInteger(item?.page) &&
+      item.page > 0 && item.page <= review.pages && typeof item.src === 'string' &&
+      item.src.length <= 65560 && /^data:image\/jpeg;base64,[a-zA-Z0-9+/]+=*$/.test(item.src))
+    return {
+      ...message, pageImages: { ...message.pageImages, [calls.length - 1]: images },
+      toolCalls: [...calls.slice(0, -1), { ...last, pdfReview: { pages: review.pages, links: review.links } }],
+    }
+  }
   if (toolName === 'project_layout_preview') {
     const last = calls.at(-1)
     if ((last?.input as { operation?: string })?.operation !== 'verify_changes' || !Array.isArray(input)) return message

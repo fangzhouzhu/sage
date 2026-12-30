@@ -73,6 +73,11 @@ const fixtures = [
   { file: 'illustrated-report.pdf', title: '图文排版验证', content: '# 图文排版验证\n\n## 视觉材料\n\n下图为自动测试生成的示意图，用于验证图片清晰度、比例、图注与来源，并非业务数据。\n\n![示意图：三项指标对照](https://images.example.org/chart.png "https://example.org/report")\n\n## 下载失败时保留说明\n\n![无法访问的样例图片](https://images.example.org/denied.png "https://example.org/report")\n\n## 正文继续交付\n\n图片获取失败不影响这里的说明、表格和来源链接。\n\n| 检查项 | 结果 |\n| --- | --- |\n| 图片比例 | 自动适应版心 |\n| 图注和来源 | 保留 |', landscape: false, last: '图注和来源', illustrated: true },
 ];
 
+const ts = require('typescript');
+const worker = ts.transpileModule(fs.readFileSync(path.join(root, 'src/main/runtime/pdfPages.ts'), 'utf8'), {
+  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+});
+fs.writeFileSync(path.join(temporary, 'pdfPages.js'), 'module.paths.unshift(' + JSON.stringify(path.join(root, 'node_modules')) + ');\n' + worker.outputText);
 const entry = path.join(temporary, 'print.cjs');
 fs.writeFileSync(entry, `
 const { app, BrowserWindow, nativeImage } = require('electron');
@@ -92,11 +97,18 @@ app.whenReady().then(async () => {
       bitmap[offset] = bar ? 104 : 244; bitmap[offset + 1] = bar ? 117 : 247; bitmap[offset + 2] = bar ? 34 : 246;
     }
     const png = nativeImage.createFromBitmap(bitmap, { width, height }).toPNG();
-    const { renderPdfReport } = createTsLoader({ './reportImageRequest': {
+    const load = createTsLoader({ './reportImageRequest': {
       requestReportImage: async url => url.includes('denied') ? new Response('denied', {status:403}) : new Response(png, {headers:{'content-type':'image/png'}}),
-    } })('src/main/runtime/pdfReport.ts');
+    } }, { __dirname });
+    const { renderPdfReport } = load('src/main/runtime/pdfReport.ts');
+    const { pdfReviewer } = load('src/main/runtime/pdfReview.ts');
     for (const fixture of ${JSON.stringify(fixtures)}) {
-      fs.writeFileSync(path.join(${JSON.stringify(output)}, fixture.file), await renderPdfReport(fixture.title, fixture.content));
+      let review;
+      const pdf = await pdfReviewer.run(value => { review = value }, () => renderPdfReport(fixture.title, fixture.content));
+      if (!review?.pages || review.images.length !== review.pages || review.images.some(({src, page}, i) =>
+          page !== i + 1 || nativeImage.createFromDataURL(src).getSize().width !== 216)) throw new Error('Missing PDF page images');
+      console.log('Checked page images:', review.pages, 'links:', review.links);
+      fs.writeFileSync(path.join(${JSON.stringify(output)}, fixture.file), pdf);
       if (BrowserWindow.getAllWindows().length) throw new Error('Print window leaked');
     }
     app.exit(0);

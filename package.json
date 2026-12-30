@@ -68,6 +68,7 @@
     "@ai-sdk/openai-compatible": "3.0.112",
     "@ai-sdk/provider": "4.0.43",
     "@electron-toolkit/utils": "^3.0.0",
+    "@hyzyla/pdfium": "3.0.1",
     "@lancedb/lancedb": "^0.19.1",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@openuidev/react-headless": "0.20.8",

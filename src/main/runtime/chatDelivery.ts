@@ -23,9 +23,29 @@ export function chatDeliverables(prompt: string) {
 
 type PdfReport = { title: string; content: string }
 
+// Count unique pages actually read, not search hits, repeated calls, or the
+// number of events selected by the author of the report.
+function sourceSummary(sources: TaskEvidence[], includeTable: boolean) {
+  if (!sources.length) return ''
+  const counts = new Map<string, number>()
+  for (const { host } of sources) {
+    const name = host.replace(/[^\w.:-]/g, '').slice(0, 64)
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  const rows = [...counts].sort((a,b) => b[1] - a[1])
+  if (!rows.length) return ''
+  const top = rows.slice(0, 4)
+  if (!includeTable || rows.length < 3) {
+    const names = top.map(([name]) => name).join('、')
+    return '本次查阅了 ' + names + (rows.length > 4 ? ' 等网站' : '') + ' 的 ' + sources.length + ' 篇原文。'
+  }
+  if (rows.length > 4) top.push(['其他来源', rows.slice(4).reduce((sum, [, n]) => sum + n, 0)])
+  return ['| 查阅来源 | 原文数量 |', '| :--- | ---: |', ...top.map(([name, n]) => '| ' + name + ' | ' + n + ' 篇 |')].join('\n')
+}
+
 // Delivery facts come from the verified file. Keep only a short scope or
 // aggregate table from the model, never a duplicate report or a path claim.
-function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: number, desktop?: string) {
+function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: number, sources: TaskEvidence[], desktop?: string) {
   const [report] = reports.values()
   const saved = desktop && [...reports.keys()].every(file => path.relative(desktop, path.dirname(file)) === '')
   const label = reports.size === 1 ? pages + ' 页 PDF 报告' : reports.size + ' 份 PDF 报告'
@@ -38,7 +58,8 @@ function pdfSummary(draft: string, reports: Map<string, PdfReport>, pages: numbe
   const title = report.title.replace(/\s+/g, ' ').slice(0, 80).replace(/[\[\]*`<>]/g, '')
   const overview = compact && summary ? summary : reports.size === 1 && title ? '报告主题为《' + title + '》。' : ''
   const location = desktop && !saved ? '未按要求保存到桌面。可从文件菜单查看实际位置。' : ''
-  return [heading, overview, location].filter(Boolean).join('\n\n')
+  const coverage = sourceSummary(sources, !overview.includes('|'))
+  return [heading, overview, coverage, location].filter(Boolean).join('\n\n')
 }
 
 export function planChatDelivery(prompt: string, allowTools: boolean) {
@@ -56,9 +77,9 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
   const instruction = [
     strategy && describeTaskStrategy(strategy),
     strategy && '先确定范围与待核实的问题，收集至少 ' + strategy.minSources + ' 个原文来源，再对照资料整理结论。缺乏依据时说明缺口。',
-    strategy && '优先核查官方公告、变更日志和仓库发布记录。按来源拆分简短搜索词，独立查询合并并行发出。按同一事件去重，区分发布时间、抓取时间、累计量与周期增量。不可将搜索摘要或未核实日期作为证据。',
+    strategy && '根据用户的问题选择一手来源，按需并行查阅、去重、比较和交叉核对。统一时间、单位和统计口径。区分事实、推断和待核实信息，不把搜索摘要或抓取时间当作原文证据。',
     files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。若与用户要求的目录不同，明确说明实际位置和未完成的部分。不要重复写入。',
-    pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只用一两句概括范围、数量或主要发现，必要时可附一张简短的分类统计表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
+    pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只用一两句概括这份报告实际覆盖的内容和关键发现，按需说明时间、数量或比较范围。应用会根据已读取原文汇总查阅来源，不要自行列出来源表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
   ].filter(Boolean).join('\n')
   return {
     instruction, strategy, strict, pdfOnly,
@@ -123,7 +144,7 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
           const pages = report.checks.reduce((sum, check) =>
             sum + (check.path && reports.has(check.path) ? check.pages ?? 0 : 0), 0)
           const desktop = /桌面|\bdesktop\b/i.test(prompt) ? (await import('electron')).app.getPath('desktop') : undefined
-          const summary = pdfSummary(issues.length ? '' : text, reports, pages, desktop)
+          const summary = pdfSummary(issues.length ? '' : text, reports, pages, evidence, desktop)
           return issues.length ? summary + '\n\n报告来源尚未通过核对。' + issues[0].slice(0, 160) : summary
         }
       }

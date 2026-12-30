@@ -198,3 +198,53 @@
 .sources > span > a svg { flex: none; }
 .sources > span > a bdi { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sources > span > a:focus-visible { outline: 1px solid var(--ui-field-border-focus); outline-offset: 2px; }
+
+/* One baseline for the whole batch, including long URLs and shell input. */
+.switcher {
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+}
+.switcher > span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-reduce-motion='true'])) .switcher[data-live] > span {
+    animation: replaceLine 200ms cubic-bezier(.24,.7,.25,1);
+  }
+}
+@keyframes replaceLine {
+  from { opacity: .2; transform: translateY(70%); }
+}
+.pages {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0 7px;
+  padding: 4px 4px 6px 15px;
+  border-inline-start: 1px solid var(--ui-border);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scroll-padding: 14px;
+}
+.pages > * { flex: none; }
+.pages > button {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: var(--ui-radius-sm);
+}
+.pages img {
+  display: block;
+  width: auto;
+  height: 92px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+}
+.pages > button:hover img { border-color: var(--ui-border-strong); }
+.pages > span { font-size: var(--ui-control-font-size); }

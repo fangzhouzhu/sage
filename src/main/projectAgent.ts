@@ -663,7 +663,7 @@ async function runProjectSession(options: ProjectAgentOptions, root: string, cwd
         (structured ? '长文件新建改用 stage_file 逐段提交，不要重新发送全文；截断的分段从同一编号重新生成。' : '') + '任务已完成时简短汇报。',
     }] : messages;
     let modelMessages = textOnly ? requestMessages : boundedProjectHistory(requestMessages, evidenceBudget, reusedCalls);
-    if (!conversation && !answerOnly && !noTools) {
+    if (!noTools && !answerOnly) {
       const plan = projectPlan(options.message, verification, {
         files: [...currentProjectChanges()!.values()].map(file => file.relativePath),
         inspected: commandSucceeded, missing: missingArtifact(), failure: unresolved() || lastFailure, stop: stopReason,

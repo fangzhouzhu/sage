@@ -194,6 +194,21 @@ function Fixture() {
   const [, setRevision] = useState(0)
   window.setMode = setMode
   window.tick = () => setRevision(value => value + 1)
+  if (mode.startsWith('operations-')) {
+    const done = mode === 'operations-done'
+    const message = {
+      id:'operations', role:'assistant', isStreaming:!done, content:done ? '已按月份汇总开销。' : '', durationMs:36000,
+      toolCalls:[
+        {toolName:'agent_step',input:'我会读取两份账单，统一单位后按月份汇总开销。'},
+        {toolName:'read_csv',input:{filePath:'账单.csv'}},
+        command({command:'node -\nconsole.log(42)', target:'node -'}),
+        {toolName:'calculator',input:{expression:'40 + 2'}},
+      ],
+      toolResults:[result('read_csv','CSV 读取成功'),result('run_project_command',completed),
+        ...(done?[result('calculator','42')]:[])],
+    }
+    return <main style={{width:310}}><MessageBubble isLast message={message} /></main>
+  }
   if (mode.startsWith('research-')) {
     const request = { id:'q', role:'user', content:'帮我调研最近 7 天 AI Agent 领域的重要动态，重点关注模型发布和开源项目，附上原文链接，整理成 PDF 报告。' }
     const sources = ['模型发布', '开源项目', '官方更新', '行业动态']
@@ -211,11 +226,14 @@ function Fixture() {
       calls.push({toolName:'generate_pdf',input:{filePath:path,content:'报告内的逐条分析'}})
       results.push(result('generate_pdf','PDF 已生成：' + path))
     }
-    const summary = '**6 页 PDF 报告已生成。**\n\n本周的 10 条动态涵盖模型发布、开发工具和开源项目。报告按发布日期整理了每项变化及其影响。'
+    const summary = '**6 页 PDF 报告已生成。**\n\n本周的 10 条动态涵盖模型发布、开发工具和开源项目。\n\n| 查阅来源 | 原文数量 |\n| :--- | ---: |\n| example.org | 3 篇 |\n| example.net | 4 篇 |\n| example.com | 2 篇 |'
+    const reply = {id:'progress',role:'assistant',createdAt:Date.now()-65000,durationMs:done ? 65000 : undefined,
+        isStreaming:!done,content:done ? summary : '',toolCalls:calls,toolResults:results}
+    const reviewed = done ? recordToolCall(reply, 'pdf_page_review', { pages:6, links:9, images:Array.from({length:6},
+      (_,i) => ({ page:i+1,src:canvas.toDataURL('image/jpeg') })) }) : reply
     return <main style={{width:'min(100%, var(--fixture-width, 720px))',margin:'0 auto'}}>
       <MessageBubble message={request} />
-      <MessageBubble isLast onPreviewFile={file=>window.previewed=file.filePath} message={{id:'progress',role:'assistant',createdAt:Date.now()-65000,
-        durationMs:done ? 65000 : undefined, isStreaming:!done,content:done ? summary : '',toolCalls:calls,toolResults:results}} />
+      <MessageBubble isLast onPreviewFile={file=>window.previewed=file.filePath} message={reviewed} />
     </main>
   }
   if (mode.startsWith('feedback-')) {
@@ -525,6 +543,13 @@ app.whenReady().then(async () => {
         await mode('empty')
         await mode('research-loading')
         assert.ok(await visible('正在读取网页 0/1'))
+        if (theme==='light' && width===720) {
+          const line = 'document.querySelector("[aria-label=回答过程] summary[aria-label^=正在读取]")'
+          const initial = await js(line+'.getBoundingClientRect().height')
+          for (let i=0; i<95 && !await visible('正在查阅 example.org'); i++) await paint()
+          assert.ok(await visible('正在查阅 example.org'))
+          assert.equal(await js(line+'.getBoundingClientRect().height'), initial)
+        }
         await mode('research-thinking')
         assert.match(await js('document.body.innerText'),/我会先确认.*已搜索网页 4 次.*有两条报道.*已读取网页 1 次.*正在思考/s)
         assert.doesNotMatch(await js('document.body.innerText'), /用时|私有内容|长检索词/)
@@ -552,11 +577,23 @@ app.whenReady().then(async () => {
         assert.ok(await js('document.activeElement === '+panel+'.firstElementChild'))
         await press('Enter',13)
         assert.match(await js('document.body.innerText'), /我会先确认.*已搜索网页 4 次.*有两条报道.*生成 PDF.*6 页 PDF/s)
+        assert.ok(await visible('已检查 6 页 PDF'))
+        await js('document.querySelector("[alt*=页]").scrollIntoView({block:"center"})')
+        await win.webContents.capturePage()
+        win.webContents.invalidate()
+        await new Promise(resolve=>setTimeout(resolve,300))
+        require('node:fs').writeFileSync(path.join(__dirname,'review-'+theme+'-'+width+'.png'), (await win.webContents.capturePage()).toPNG())
+        assert.equal(await js('document.querySelectorAll("[aria-label$=页面缩略图] img").length'), 6)
+        await js('document.querySelector("button[aria-label$=PDF]").click()')
+        assert.equal(await js('window.previewed'),'C:/Sage/AI Agent 周报.pdf')
+        await js('window.previewed=null')
         await js(summary+'.click()')
         for (let i=0; i<20 && !await visible('长检索词'); i++) await paint()
         assert.ok(await visible('长检索词'))
         await press('Escape',27)
         assert.equal(await js(panel + '.open'),false)
+        await press('Tab',9)
+        assert.equal(await js('document.activeElement.getAttribute("aria-label")'), '表格')
         await press('Tab',9)
         assert.equal(await js('document.activeElement.title'),'C:/Sage/AI Agent 周报.pdf')
         await press('Enter',13)
@@ -577,6 +614,18 @@ app.whenReady().then(async () => {
         require('node:fs').writeFileSync(path.join(__dirname,'report-'+theme+'-'+width+'.png'), (await win.webContents.capturePage()).toPNG())
       }
     }
+    await mode('empty')
+    await mode('operations-live')
+    assert.equal(await js('document.querySelectorAll("[aria-label=回答过程] details").length'), 1)
+    assert.ok(await visible('正在计算'))
+    await mode('operations-done')
+    await click('用时 36秒')
+    assert.match(await js('document.body.innerText'), /读取 CSV.*已运行 1 条命令.*计算器/s)
+    await click('已运行 1 条命令')
+    for (let i=0; i<30 && !await visible('账单.csv'); i++) await paint()
+    assert.ok(await visible('账单.csv'), await js('document.body.innerText.slice(0,400)'))
+    assert.ok(await visible('40 + 2'))
+    assert.equal(await js('document.querySelector("main").scrollWidth > document.querySelector("main").clientWidth'),false)
     await js('document.documentElement.style.setProperty("--fixture-width","720px")')
     await mode('chat-live')
     await js('document.querySelector("details[aria-label=回答过程]:not([open]) > summary")?.click()')

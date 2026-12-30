@@ -440,3 +440,41 @@ test('no late draft after abort and no raw tool or interactive envelopes', () =>
   preview.append('late')
   preview.close()
 })
+
+test('turn planning groups operations by goal, keeps scopes independent and never advances on denial', () => {
+  const { createTurnPlan } = load('src/main/runtime/turnPlan.ts')
+  const notes = []
+  const plan = createTurnPlan(note => notes.push(note))
+  const steps = ['核对两份账单的币种', '逐月比较开销', '核对总计']
+  const start = { current: 1, steps, message: '我会先检查币种，再逐月对比这两份账单，最后用总额复核差异。' }
+  assert.match(plan.update(start, []), /已记录计划/)
+  assert.match(plan.update({ ...start, current: 3 }, []), /按顺序/)
+  const second = { current: 2, message: '两份账单使用相同币种，可以直接比较各月开销。' }
+  assert.match(plan.update(second, [{ status: 'denied' }]), /还没有执行回执/)
+  assert.match(plan.update(second, [{ status: 'failed' }]), /未成功/)
+  const receipts = [{ status: 'completed' }, { status: 'completed' }]
+  plan.before('read_csv', '逐条读取', [])
+  plan.before('calculator', '重复操作', [])
+  assert.match(plan.update(second, receipts), /已记录计划/)
+  assert.match(plan.guidance(receipts), /第 2\/3 阶段.*已有 0 次/)
+  assert.match(plan.update(second, receipts), /已记录计划/)
+  assert.equal(createTurnPlan(assert.fail).guidance(receipts), '')
+  assert.deepEqual(notes, [start.message, second.message])
+})
+
+test('without plan metadata, web comparisons and local file processing coalesce adjacent operations', () => {
+  const { createTurnPlan } = load('src/main/runtime/turnPlan.ts')
+  const notes = []
+  const plan = createTurnPlan(note => notes.push(note))
+  for (const [name, text] of [
+    ['web_search', '我会对照两款相机的规格。'], ['fetch_url', '再读一个网页。'],
+    ['read_file', '读取资料。'], ['unit_convert', '我会统一重量单位。'],
+    ['calculator', '再算一次。'], ['write_file', '我会把差异整理成表格。'],
+    ['write_csv', '写表格。'], ['read_csv', '我会回读并核对表头。'],
+  ]) plan.before(name, text, [])
+  assert.deepEqual(notes, ['我会对照两款相机的规格。', '我会统一重量单位。', '我会把差异整理成表格。', '我会回读并核对表头。'])
+  const count = notes.length
+  plan.update({ current: 1, steps: ['a','b'], message: '<think>private</think>' }, [])
+  plan.update({ current: 1, steps: ['a','b'], message: '调用', command: 'whoami' }, [])
+  assert.equal(notes.length, count)
+})
