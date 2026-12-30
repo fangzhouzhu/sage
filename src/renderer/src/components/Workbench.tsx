@@ -23,6 +23,11 @@ export function Action({ icon, label, children, className = '', ...props }: Reac
   </button>
 }
 
+function PreviewSizeButton({ maximized, onClick }: { maximized: boolean; onClick: () => void }) {
+  return <Action icon={maximized ? 'restore' : 'maximize'} label={maximized ? '退出最大化' : '最大化预览'}
+    aria-pressed={maximized} onClick={onClick} />
+}
+
 function fileUrl(filePath: string) {
   const normalized = filePath.replace(/\\/g, '/')
   if (/^[A-Za-z]:\//.test(normalized)) {
@@ -362,7 +367,7 @@ export function FilePreview({ path, project, back, request, version: liveVersion
         ]} />}
       <span />
       <Action icon="refresh" label="重新加载" onClick={() => refresh(n => n + 1)} />
-      {onMaximize && <Action icon="scan" label={maximized ? '退出最大化' : '最大化预览'} aria-pressed={maximized} onClick={onMaximize} />}
+      {onMaximize && <PreviewSizeButton maximized={!!maximized} onClick={onMaximize} />}
       {!historical && <FileMenu path={fullPath} onError={setActionError} />}
     </div> : <div className={styles.row}>
       {back && <Action icon="arrowLeft" label="返回上级" onClick={back} />}
@@ -659,7 +664,7 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
         maximized={maximized} onMaximize={() => setMaximized(value => !value)} />}</FileArtifactView>}
       {tab.kind === 'interactive' && tab.id === active && <>
         <div className={styles.row}>
-          <Action icon="scan" label={maximized ? '退出最大化' : '最大化预览'} aria-pressed={maximized} onClick={() => setMaximized(value => !value)} />
+          <PreviewSizeButton maximized={maximized} onClick={() => setMaximized(value => !value)} />
           <span className={styles.muted}>交互视图</span>
         </div>
         <UIMessage.Provider value={messages.find(m => m.id === tab.surface.messageId) ?? null}>
