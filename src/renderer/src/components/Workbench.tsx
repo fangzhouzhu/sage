@@ -1,7 +1,8 @@
 import { OpenUISurface, UIMessage, type UIRequest, type Surface } from './OpenUISurface'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { FileArtifactView, FileMenu, previewDocument } from './ArtifactCard'
+import { FileArtifactView, FileMenu } from './ArtifactCard'
+import { previewDocument, previewResources, snapshotDocument } from './previewResources'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneDark, oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { fileExtension, pathKey, previewKindOf, type PreviewTarget } from '../../../shared/preview'
@@ -247,10 +248,51 @@ function SourceView({ content, ext }: { content: string; ext: string }) {
     customStyle={{ margin: 0, flex: 1, fontSize: 13, userSelect: 'text' }}>{content}</SyntaxHighlighter>
 }
 
-export function FilePreview({ path, project, back, request, version: liveVersion, history, loadEarlier, maximized, onMaximize }: {
+function IsolatedHtml({ data, entry, siblings, open }: {
+  data: FilePreviewData; entry?: CodeChange; siblings?: CodeChange[]; open?: () => void
+}) {
+  const html = data.content ?? ''
+  const plan = useMemo(() => previewResources(html), [html])
+  const [attempt, retry] = useReducer(n => n + 1, 0)
+  const [result, setResult] = useState<{ page?: string; error?: string }>()
+  const assets = plan?.assets
+  useEffect(() => {
+    setResult(undefined)
+    if (!entry || !siblings || !assets) return
+    let live = true
+    const load = async () => {
+      const api = window.electronAPI.changes
+      // A message may outlive an undo. Use the current status of the same turn's IDs.
+      const current = await api.status(siblings.map(file => file.id))
+      const page = current.find(file => file.id === entry.id)
+      if (!page) throw new Error('找不到本轮网页快照。')
+      return snapshotDocument(html, page, current, assets, id => api.preview(id))
+    }
+    void load().then(page => {
+      if (live) setResult({ page })
+    }).catch(e => {
+      if (live) setResult({ error: e.message || '无法读取本轮生成的资源。' })
+    })
+    return () => { live = false }
+  }, [html, entry, siblings, assets, attempt])
+  if (assets && entry && siblings && !result) return <p className={styles.muted} role="status">正在加载预览…</p>
+  const error = plan && !result?.page && (result?.error || plan.reason || '仅显示 HTML，缺少同一轮生成的资源。')
+  return <>
+    {error && <div className={styles.resourceNotice}>
+      <span role="status">{error}</span>
+      {result?.error && <Action label="重试隔离预览" onClick={retry}>重试</Action>}
+      {open && <Action icon="openExternal" label="在外部打开当前文件" onClick={open}>在外部打开</Action>}
+    </div>}
+    <iframe className={styles.artifact} sandbox="allow-scripts" referrerPolicy="no-referrer"
+      title={data.name} srcDoc={previewDocument(result?.page || html, true)} />
+  </>
+}
+
+export function FilePreview({ path, project, back, request, version: liveVersion, history, loadEarlier, maximized, onMaximize, turns }: {
   path: string; project?: Project; back?: () => void
   request?: PreviewTarget & { requestId: number }; version?: CodeChange
   history?: CodeChange[]; loadEarlier?: () => void
+  turns?: Map<string, CodeChange[]>
   maximized?: boolean; onMaximize?: () => void
 }) {
   const fullPath = project ? project.root + '/' + path : path
@@ -258,6 +300,8 @@ export function FilePreview({ path, project, back, request, version: liveVersion
   const [snapshot, setSnapshot] = useState('')
   const historical = history?.find(change => change.id === snapshot)
   const version = historical ? undefined : liveVersion
+  const entry = historical ?? version
+  const siblings = entry && turns?.get(entry.id)
   const [source, setSource] = useState(!!request?.source)
   useEffect(() => {
     if (!request) return
@@ -266,11 +310,12 @@ export function FilePreview({ path, project, back, request, version: liveVersion
   }, [request?.requestId])
   useEffect(() => {
     const changed = (event: Event) => {
-      if ((event as CustomEvent<string[]>).detail.some(file => pathKey(file) === pathKey(fullPath))) refresh(n => n + 1)
+      if ((event as CustomEvent<string[]>).detail.some(file => pathKey(file) === pathKey(fullPath) ||
+        siblings?.some(item => pathKey(item.filePath) === pathKey(file)))) refresh(n => n + 1)
     }
     window.addEventListener('sage-files-changed', changed)
     return () => window.removeEventListener('sage-files-changed', changed)
-  }, [fullPath])
+  }, [fullPath, siblings])
   const [actionError, setActionError] = useState('')
   const [data, setData] = useState<FilePreviewData | null>(null)
   const [error, setError] = useState('')
@@ -340,8 +385,9 @@ export function FilePreview({ path, project, back, request, version: liveVersion
     {!unsupported && !error && !data && <p className={styles.muted} role="status">正在加载预览…</p>}
     {data?.kind === 'html' && !source && (project && ext !== '.svg'
       ? <PreviewBrowser initialUrl={fileUrl(fullPath)} name={data.name} />
-      : <iframe className={styles.artifact} sandbox="allow-scripts" referrerPolicy="no-referrer"
-          title={data.name} srcDoc={previewDocument(data.content ?? '', true)} />)}
+      : <IsolatedHtml key={(entry?.id ?? path) + ':' + revision} data={data}
+          entry={ext === '.svg' ? undefined : entry} siblings={siblings}
+          open={historical || ext === '.svg' ? undefined : () => void open(false)} />)}
     {data?.kind === 'image' && <img className={styles.image} src={data.dataUrl} alt={data.name} onError={() => setActionError('图片解码失败，请检查文件或使用系统打开。')} />}
     {data?.kind === 'pdf' && <iframe className={styles.pdf} title={data.name} src={data.dataUrl} />}
     {data && (data.kind === 'text' || source) && (source || !toggle
@@ -456,6 +502,11 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
   preview?: (PreviewTarget & { requestId: number }) | null
 }) {
   const changes = useMemo(() => messages.filter(m => !m.isStreaming && m.fileChanges?.length).reverse(), [messages])
+  const turns = useMemo(() => {
+    const byId = new Map<string, CodeChange[]>()
+    for (const message of changes) for (const item of message.fileChanges!) byId.set(item.id, message.fileChanges!)
+    return byId
+  }, [changes])
   const [past, setPast] = useState<CodeChange[]>()
   const [loadingPast, setLoadingPast] = useState(false)
   const [pastError, setPastError] = useState('')
@@ -603,6 +654,7 @@ export default function Workbench({ project, messages, busy, onClose, preview, e
       {tab.kind === 'preview' && <FileArtifactView path={tab.path} close={onClose}>{path => <FilePreview path={path}
         request={preview && pathKey(preview.filePath) === pathKey(tab.path) ? preview : undefined}
         version={versions.get(pathKey(tab.path))} history={history.get(pathKey(tab.path))}
+        turns={turns}
         loadEarlier={!past && earlier && ['html', 'text'].includes(previewKindOf(tab.path) ?? '') ? loadEarlier : undefined}
         maximized={maximized} onMaximize={() => setMaximized(value => !value)} />}</FileArtifactView>}
       {tab.kind === 'interactive' && tab.id === active && <>

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import type { CodeChange, CodeDiff } from '../../../preload'
 import ArtifactCard from './ArtifactCard'
+import { groupWebFiles } from './previewResources'
 import { pathKey, type PreviewTarget } from '../../../shared/preview'
 import AppIcon from './AppIcon'
 import styles from './CodeChangesCard.module.css'
@@ -24,6 +25,10 @@ const CodeChangesCard: React.FC<Props> = ({ changes: initial, disabled, thumbnai
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
+  const supportingList = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (expanded) supportingList.current?.scrollIntoView({ block: 'nearest' })
+  }, [expanded])
   const request = useRef(0)
   useEffect(() => {
     let alive = true
@@ -71,13 +76,29 @@ const CodeChangesCard: React.FC<Props> = ({ changes: initial, disabled, thumbnai
     const key = pathKey(change.filePath)
     if (!unique.has(key) || !change.reverted) unique.set(key, change)
   }
+  const { primary, supporting } = groupWebFiles([...unique.values()])
+  const artifact = (change: CodeChange, compact = false) => {
+    if (!onPreviewFile) return null
+    // Older layout captures omit linked styles, so rebuild these thumbnails from the turn.
+    const folder = pathKey(change.filePath).replace(/[^/]+$/, '')
+    const styled = /\.html?$/i.test(change.filePath) && changes.some(file =>
+      /\.css$/i.test(file.filePath) && pathKey(file.filePath).replace(/[^/]+$/, '') === folder)
+    return <ArtifactCard key={change.id} path={change.filePath} change={change} onPreview={onPreviewFile}
+      siblings={changes} compact={compact}
+      thumbnail={styled ? undefined : thumbnails?.find(image => pathKey(image.path) === pathKey(change.relativePath))?.src}
+      onDiff={() => void open(change.id)}
+      onUndo={disabled || busy ? undefined : () => void undo([change.id])} />
+  }
   return <section className={onPreviewFile ? styles.artifacts : styles.card} aria-label="文件改动">
-    {onPreviewFile ? [...unique.values()].map(change => (
-      <ArtifactCard key={change.id} path={change.filePath} change={change} onPreview={onPreviewFile}
-        thumbnail={thumbnails?.find(image => pathKey(image.path) === pathKey(change.relativePath))?.src}
-        onDiff={() => void open(change.id)}
-        onUndo={disabled || busy ? undefined : () => void undo([change.id])} />
-    )) : <>
+    {onPreviewFile ? <>
+      {primary.map(change => artifact(change))}
+      {supporting.length > 0 && <div ref={supportingList}>
+        <button type="button" className={styles.supporting} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+          <AppIcon name="chevronRight" size={14} />{supporting.length} 个配套文件
+        </button>
+        {expanded && supporting.map(change => artifact(change, true))}
+      </div>}
+    </> : <>
     <header className={styles.header}>
       <span className={styles.icon}><AppIcon name="code" size={18} /></span>
       <div className={styles.heading}>

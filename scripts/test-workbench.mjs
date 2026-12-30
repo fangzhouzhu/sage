@@ -10,6 +10,48 @@ const load = createTsLoader()
 const { prepareHistory, historyBudget } = load('src/shared/chatContext.ts')
 const { createToolGuard } = load('src/main/runtime/toolGuard.ts')
 
+test('group web support files without hiding other deliverables, edits, or standalone code', () => {
+  const { groupWebFiles } = load('src/renderer/src/components/previewResources.ts')
+  const names = ['app/index.html','app/style.css','app/game.js','app/README.md','app/report.md','app/other.html',
+    'other/game.js','other/README.md','app/edited.js','app/deleted.css','app/icon.svg']
+  const files = names.map(filePath => ({ filePath, operation: filePath.includes('edited') ? 'edited'
+    : filePath.includes('deleted') ? 'deleted' : 'created' }))
+  const { primary, supporting } = groupWebFiles(files)
+  assert.deepEqual(Array.from(primary), [files[0], ...files.slice(4)])
+  assert.deepEqual(Array.from(supporting), files.slice(1,4))
+  assert.equal(groupWebFiles(files.slice(1,4)).supporting.length, 0)
+  assert.equal(groupWebFiles([{ ...files[0], reverted:true }, ...files.slice(1,4)]).supporting.length, 0)
+})
+
+test('isolated HTML preview reads only intact sibling snapshots by ID and treats script text as data', async () => {
+  const { snapshotDocument } = load('src/renderer/src/components/previewResources.ts')
+  const entry = { id: 'html', filePath: 'D:\\project\\page\\index.html' }
+  const script = { id: 'js', filePath: 'D:\\project\\page\\app.js' }
+  const html = '<script defer src="./app.js"></script>'
+  const assets = [{ name: 'app.js', tag: 'script' }]
+  const calls = []
+  const read = async id => {
+    calls.push(id)
+    return id === 'html' ? { kind: 'html', content: html }
+      : { kind: 'text', name: 'app.js', content: 'const data="</script><script>unexpected()"' }
+  }
+  for (const siblings of [[], [{ ...script, filePath: 'D:\\project\\app.js' }],
+    [{ ...script, reverted: true }], [{ ...script, operation: 'deleted' }]]) {
+    await assert.rejects(snapshotDocument(html, entry, siblings, assets, read), /缺少同目录资源/)
+  }
+  await assert.rejects(snapshotDocument(html + 'changed', entry, [script], assets, read), /不一致/)
+  assert.ok(calls.every(id => id === 'html'))
+  const doc = await snapshotDocument(html, entry, [script], assets, read)
+  assert.deepEqual(calls.slice(-2), ['html', 'js'])
+  assert.ok(doc.endsWith(html))
+  assert.doesNotMatch(doc, /<script>unexpected/)
+  const css = { id: 'style', filePath: 'D:\\project\\page\\theme.css' }
+  for (const content of ['@import "other.css";', 'html{background:url(../other.png)}']) {
+    await assert.rejects(snapshotDocument(html, entry, [css], [{ tag: 'style', name: 'theme.css' }],
+      id => id === 'html' ? read(id) : { kind: 'text', name: 'theme.css', content }), /引用其他资源/)
+  }
+})
+
 test('history is bounded, preserves recent questions, and does not mutate the transcript', () => {
   const history = Array.from({ length: 20 }, (_, i) => ({
     role: i % 2 ? 'assistant' : 'user', content: '消息' + i, attachments: [i]

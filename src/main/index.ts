@@ -1,4 +1,5 @@
 import { bindWindowZoom } from './runtime/windowZoom';
+import { bindPreviewNavigation } from './runtime/previewNavigation';
 import { observeRequest, supportReport } from './runtime/supportReport';
 import { writeFile } from 'node:fs/promises';
 import { attachmentHistory } from './agent';
@@ -867,10 +868,7 @@ function createWindow(): void {
   owner.on('did-navigate', detach);
   owner.on('render-process-gone', detach);
   owner.once('destroyed', detach);
-  // Local artifact frames may run inline scripts, but cannot navigate away from srcdoc.
-  mainWindow.webContents.on("will-frame-navigate", event => {
-    if (!event.isMainFrame && event.frame?.url === "about:srcdoc") event.preventDefault();
-  });
+  bindPreviewNavigation(owner);
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (params.src && params.src !== "about:blank" && !isSafePreviewUrl(params.src)) event.preventDefault();
     delete webPreferences.preload;

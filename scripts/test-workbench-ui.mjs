@@ -477,6 +477,51 @@ async function check(url, output, automationOnly) {
   await settle()
   assert.ok(await js('document.querySelector("aside").dataset.maximized === "false"'))
   await capture('file-preview')
+  const beforePreview = errors.length
+  for (const tag of [
+    '<script src="../wrong.js"></script>', '<script src="/root.js"></script>',
+    '<script src="%2e%2e%2fsecret.js"></script>', '<script src="https://example.invalid/a.js"></script>',
+    '<script src="//example.invalid/a.js"></script>', '<link rel="stylesheet" href="file:///other.css">',
+    '<script type="module" src="app.js"></script>', '<script async src="app.js"></script>',
+    '<script src="app.js" integrity="abc"></script>', '<base href="./"><script src="app.js"></script>',
+    '<meta http-equiv="Content-Security-Policy" content="default-src none"><script src="app.js"></script>',
+    '<script>window.ran=true</script><link rel="stylesheet" href="./app.css">',
+  ]) assert.ok(await js('window.planExample(' + JSON.stringify(tag) + ')?.reason'), tag)
+  assert.equal(await js('window.ran'), undefined)
+  assert.equal(await js('window.planExample("<script>1</script>")'), null)
+  await js('window.loadExample()')
+  await settle()
+  for (let i=0; i<30 && !await js('window.received'); i++) await wait(50)
+  assert.deepEqual(await js('window.received'), ['null', 'undefined', 'undefined', 'undefined', 'rgb(1, 2, 3)', 9])
+  assert.deepEqual(await js('window.readIds'), ['entry','style','script'])
+  assert.equal(await js('document.querySelector("iframe").getAttribute("sandbox")'), 'allow-scripts')
+  assert.doesNotMatch(await js('document.body.innerText'), /隔离预览|仅显示 HTML|在外部打开/)
+  win.setContentSize(1000,600)
+  for (const theme of ['light', 'dark']) {
+    await js('document.documentElement.dataset.theme = ' + JSON.stringify(theme))
+    await settle()
+    assert.ok(await js('document.querySelector("aside").scrollWidth <= document.querySelector("aside").clientWidth'))
+    await capture('isolated-' + theme)
+  }
+  await js('window.denyAsset=true; window.received=null')
+  await click('重新加载')
+  assert.match(await js('document.body.innerText'), /授权已撤销/)
+  assert.equal(await js('window.received'), null)
+  await js('document.querySelector("[aria-label=重试隔离预览]").focus()')
+  for (const type of ['keyDown','keyUp']) win.webContents.sendInputEvent({ type, keyCode: 'Tab' })
+  await settle()
+  assert.equal(await js('document.activeElement.ariaLabel'), '在外部打开当前文件')
+  await click('在外部打开当前文件')
+  assert.equal(await js('window.openedFile'), path.join(output, 'underwater.html'))
+  await js('window.denyAsset=false')
+  await click('重试隔离预览')
+  for (let i=0; i<30 && !await js('window.received'); i++) await wait(50)
+  assert.equal(await js('window.received?.at(-1)'), 9)
+  assert.doesNotMatch(await js('document.body.innerText'), /授权已撤销|隔离预览/)
+  await js('window.pageContent="<h2>示例</h2>";window.modifyPage();delete document.documentElement.dataset.theme')
+  win.setContentSize(1090,780)
+  await settle()
+  for (const msg of errors.splice(beforePreview)) assert.match(msg, /Content Security Policy/i)
   for (const edit of ['第一轮', '第二轮']) {
     await js('window.pageContent=' + JSON.stringify(edit) + ';window.modifyPage()')
     await settle()
@@ -973,6 +1018,8 @@ try {
     import ChatArea from '../src/renderer/src/components/ChatArea'
     import desk from '../src/renderer/src/components/Workbench.module.css'
     import Workbench from '../src/renderer/src/components/Workbench'
+    import { previewResources } from '../src/renderer/src/components/previewResources'
+    window.planExample=previewResources
     import ExtensionCenter from '../src/renderer/src/components/ExtensionCenter'
     import TaskPanel from '../src/renderer/src/components/TaskPanel'
     import OutputCenter from '../src/renderer/src/components/OutputCenter'
@@ -1080,6 +1127,28 @@ try {
       const [collapsed,setCollapsed]=React.useState(false)
       window.setCollapsed=setCollapsed
       const [edits,setEdits]=React.useState([])
+      window.loadExample=()=>{
+        const filePath=${JSON.stringify(previewFile)}
+        window.pageContent='<link rel="stylesheet" href="./demo.css"><main></main><script defer src="demo.js"></script>'
+        window.readIds=[]
+        window.addEventListener('message',e=>{if(e.data?.kind==='fixture') window.received=[e.origin,...e.data.result]})
+        window.electronAPI.openPath=async path=>{window.openedFile=path}
+        const original=window.electronAPI.changes.preview
+        window.electronAPI.changes.preview=async id=>{
+          window.readIds.push(id)
+          if(id==='entry')return {kind:'html',name:'underwater.html',content:window.pageContent}
+          if(window.denyAsset)throw Error('授权已撤销')
+          if(id==='style')return {kind:'text',name:'demo.css',content:'main{color:rgb(1,2,3)}'}
+          if(id==='script')return {kind:'text',name:'demo.js',content:
+            'const board=document.querySelector("main");for(let i=0;i<9;i++)board.append(document.createElement("button"));'+
+            'parent.postMessage({kind:"fixture",result:[typeof require,typeof process,typeof window.electronAPI,getComputedStyle(board).color,board.children.length]},"*")'}
+          return original(id)
+        }
+        const fileChanges=[{id:'entry',filePath},{id:'style',filePath:filePath.replace('underwater.html','demo.css')},
+          {id:'script',filePath:filePath.replace('underwater.html','demo.js')}]
+        window.electronAPI.changes.status=async ids=>[...fileChanges,projectChange].filter(c=>ids.includes(c.id))
+        setEdits([{fileChanges}])
+      }
       window.saveVersions=()=>setEdits(['one','two'].map(id=>({id,fileChanges:[{id,filePath:${JSON.stringify(previewFile)}}]})))
       window.modifyPage=()=>setEdits([{fileChanges:[{id:'same', filePath:${JSON.stringify(previewFile)}}], isStreaming:true}])
       return <Dialog><div style={{height:'100vh',display:'flex',flexDirection:'column'}}>

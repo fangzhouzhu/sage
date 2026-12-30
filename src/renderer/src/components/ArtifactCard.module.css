@@ -4,6 +4,7 @@
 .card:has(.open:hover) { border-color:var(--ui-border-strong); background:var(--ui-surface-card-soft); }
 .thumb { display:grid; grid-template:100% / 100%; place-items:center; overflow:hidden; aspect-ratio:5/3; background:var(--ui-surface-card-soft); color:var(--ui-color-muted); font-size:12px; }
 .thumb img { width:100%; height:100%; min-height:0; object-fit:contain; }
+.thumb:has(iframe) { width:100%; min-height:224px; }
 .thumb iframe { width:300%; height:300%; transform:scale(.33333333); border:0; pointer-events:none; background:white; }
 .row, .open, .action { display:flex; align-items:center; }
 .row { padding-right:10px; }
@@ -22,4 +23,10 @@
 .name > * { display:block; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .name small { font-size:12px; font-weight:400; color:var(--ui-color-muted); }
 .action { color:var(--ui-color-accent); font-size:13px; gap:3px; }
+.wrap[data-compact] { margin:0; }
+.wrap[data-compact] .card { border:0; border-radius:var(--ui-control-radius); background:transparent; }
+.wrap[data-compact] .card:hover { background:var(--ui-surface-card-soft); }
+.wrap[data-compact] .open { padding:6px 12px; gap:8px; }
+.wrap[data-compact] .icon { width:22px; height:22px; color:var(--ui-color-muted); background:transparent; }
+.wrap[data-compact] .name { font-size:13px; font-weight:400; }
 @container (max-width:320px) { .icon { display:none; } .open { padding-right:4px; } }

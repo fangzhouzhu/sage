@@ -60,9 +60,17 @@ const results = [
 
 const change = { id: 'page', filePath: 'output/demo.html', relativePath: 'demo.html', added: 208, removed: 0 }
 const files = [change, { ...change, id:'source', filePath:'output/demo.js', relativePath:'demo.js' },
+  { ...change, id:'style', filePath:'output/demo.css', relativePath:'demo.css' },
+  { ...change, id:'readme', filePath:'output/README.md', relativePath:'README.md' },
   { ...change, id:'old', relativePath:'old.html', reverted:true }]
+window.thumbnailReads=[]
 window.electronAPI = {
-  changes: { status: async ids => files.filter(file => ids.includes(file.id)) },
+  changes: { status: async ids => files.filter(file => ids.includes(file.id)), preview: async id => {
+    window.thumbnailReads.push(id)
+    if(id==='page')return {kind:'html',name:'demo.html',content:'<link rel="stylesheet" href="demo.css"><main>board</main><script src="demo.js"></script>'}
+    if(id==='style')return {kind:'text',name:'demo.css',content:'main{color:rgb(23,45,67)}'}
+    throw Error('Unexpected thumbnail resource')
+  } },
   revealInFolder: async path => { window.revealed = path },
   openPath: async path => { window.opened = path; return window.openError },
 }
@@ -873,8 +881,27 @@ app.whenReady().then(async () => {
     assert.equal(await visible('已创建 demo.html'), true)
     await mode('chat-files')
     assert.equal(await visible('old.html'), false)
-    await js('document.querySelector("button[aria-label=\\"预览 demo.js\\"]").click()')
+    const group = 'document.querySelector("[aria-label=文件改动] button[aria-expanded]:not([aria-haspopup])")'
+    assert.equal(await js(group+'.textContent'), '3 个配套文件')
+    assert.equal(await js(group+'.ariaExpanded'), 'false')
+    assert.equal(await visible('demo.js'), false)
+    await js('document.querySelector("[aria-label=文件改动]").scrollIntoView()')
+    const frame = 'document.querySelector("[aria-label=文件改动] iframe")'
+    for(let i=0;i<30 && !await js('!!'+frame);i++)await paint()
+    assert.equal(await js(frame+'.getAttribute("sandbox")'), '')
+    assert.match(await js(frame+'.srcdoc'), /main\{color:rgb\(23,45,67\)\}/)
+    assert.ok(await js('window.thumbnailReads.includes("style") && !window.thumbnailReads.includes("source")'))
+    await js(group+'.focus()')
+    await press('Enter',13)
+    assert.equal(await js(group+'.ariaExpanded'), 'true')
+    await press('Tab',9)
+    assert.equal(await js('document.activeElement.ariaLabel'), '查看 demo.js')
+    await press('Enter',13)
     assert.equal(await js('window.previewed'), 'output/demo.js')
+    assert.ok(await visible('README.md'))
+    await js(group+'.click()')
+    await paint()
+    assert.equal(await visible('demo.css'), false)
     await mode('chat-empty')
     assert.equal(await visible('未收到回复正文'), true)
     assert.ok(await js('!!document.querySelector("button[aria-label=重试]")'))

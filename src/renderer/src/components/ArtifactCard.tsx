@@ -5,16 +5,7 @@ import { fileExtension, previewKindOf, type PreviewTarget } from '../../../share
 import AppIcon from './AppIcon'
 import AppMenu, { type AppMenuItem } from './AppMenu'
 import styles from './ArtifactCard.module.css'
-
-export function previewDocument(content: string, interactive: boolean) {
-  // The sandbox also gives each document an opaque origin. Never run scripts in the chat.
-  const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; img-src data: blob:; media-src data: blob:; style-src 'unsafe-inline'; font-src data:;" +
-    (interactive ? " script-src 'unsafe-inline';" : '')
-  const escape = interactive
-    ? '<script>addEventListener("keydown", e => { if (e.key === "Escape" && !e.defaultPrevented) parent.postMessage("sage-preview-escape", "*") })</script>'
-    : ''
-  return '<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="' + policy + '">' + escape + content
-}
+import { previewDocument, thumbnailDocument } from './previewResources'
 
 export function FileMenu({ path, items = [], onError, dropdown }: {
   dropdown?: boolean
@@ -42,19 +33,25 @@ export function FileMenu({ path, items = [], onError, dropdown }: {
   </>
 }
 
-function Thumbnail({ path, saved }: { path: string; saved?: string }) {
+function Thumbnail({ path, saved, change, siblings }: { path: string; saved?: string; change?: CodeChange; siblings?: CodeChange[] }) {
   const host = useRef<HTMLDivElement>(null)
   const [image, setImage] = useState(saved)
   const [markup, setMarkup] = useState('')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     if (saved || !host.current) return
+    setFailed(false)
     let live = true
     const observer = new IntersectionObserver(([entry]) => {
       if (!entry.isIntersecting) return
       observer.disconnect()
       void (async () => {
         try {
+          if (change && siblings && /^\.html?$/.test(fileExtension(path))) {
+            const page = await thumbnailDocument(change, siblings, id => window.electronAPI.changes.preview(id))
+            if (live) setMarkup(page)
+            return
+          }
           const data = await window.electronAPI.files.preview(path)
           if (!live) return
           if (data.kind === 'image' && data.dataUrl) setImage(data.dataUrl)
@@ -66,21 +63,22 @@ function Thumbnail({ path, saved }: { path: string; saved?: string }) {
     })
     observer.observe(host.current)
     return () => { live = false; observer.disconnect() }
-  }, [path, saved])
+  }, [path, saved, change, siblings])
   return <div ref={host} className={styles.thumb}>
     {failed ? <span>缩略图不可用</span> : image ? <img alt="" src={image} onError={() => setFailed(true)} />
-      : markup ? <iframe sandbox="" tabIndex={-1} aria-hidden="true" title="静态缩略图" srcDoc={markup} />
+      : markup ? <iframe sandbox="" scrolling="no" tabIndex={-1} aria-hidden="true" title="静态缩略图" srcDoc={markup} />
       : <span role="status">正在加载缩略图…</span>}
   </div>
 }
 
 type Props = {
   path: string; change?: CodeChange; thumbnail?: string
+  siblings?: CodeChange[]; compact?: boolean
   onPreview: (target: PreviewTarget) => void
   onDiff?: () => void; onUndo?: () => void
 }
 
-function FileCard({ path, change, thumbnail, onPreview, onDiff, onUndo }: Props) {
+function FileCard({ path, change, thumbnail, siblings, compact, onPreview, onDiff, onUndo }: Props) {
   const [error, setError] = useState('')
   const kind = previewKindOf(path)
   const visual = kind === 'image' || kind === 'html'
@@ -88,24 +86,24 @@ function FileCard({ path, change, thumbnail, onPreview, onDiff, onUndo }: Props)
   const unavailable = change?.reverted || change?.operation === 'deleted'
   const status = change?.reverted ? '已撤销' : change?.operation === 'deleted' ? '已删除'
     : !change || change.operation === 'created' ? '已生成' : '已编辑'
-  const action = unavailable ? '查看变更' : kind ? '预览' : '文件详情'
+  const action = unavailable ? '查看变更' : compact ? '查看' : kind ? '预览' : '文件详情'
   const items: AppMenuItem[] = []
   if (kind === 'html' && !unavailable) items.push({ label: '查看源码', icon: 'code', onSelect: () => onPreview({ filePath: path, source: true }) })
   if (onDiff) items.push({ label: '查看变更', icon: 'history', onSelect: onDiff })
   if (onUndo && !change?.reverted) items.push({ label: '撤销本次修改', icon: 'arrowLeft', danger: true, onSelect: onUndo })
-  return <div className={styles.wrap}>
+  return <div className={styles.wrap} data-compact={compact || undefined}>
     <div className={styles.card}>
-      {visual && !unavailable && <Thumbnail key={thumbnail || path} path={path} saved={thumbnail} />}
+      {visual && !unavailable && <Thumbnail key={thumbnail || change?.id || path} path={path} saved={thumbnail} change={change} siblings={siblings} />}
       <div className={styles.row}>
         <button type="button" className={styles.open} aria-label={action + ' ' + label} title={path}
           onClick={() => unavailable ? onDiff?.() : onPreview({ filePath: path })}>
           <span className={styles.icon}><AppIcon name={kind === 'image' ? 'image' : kind === 'pdf' ? 'document' : 'code'} size={19} /></span>
           <span className={styles.name}><bdi>{label}</bdi>
-            <small>{fileExtension(path).slice(1).toUpperCase() || '文件'} · {status}
+            {!compact && <small>{fileExtension(path).slice(1).toUpperCase() || '文件'} · {status}
               {!visual && change && !change.reverted && <>　+{change.added} −{change.removed}</>}
-            </small>
+            </small>}
           </span>
-          <span className={styles.action}>{action}<AppIcon name="chevronRight" size={14} /></span>
+          {!compact && <span className={styles.action}>{action}<AppIcon name="chevronRight" size={14} /></span>}
         </button>
         <FileMenu path={path} items={items} onError={setError} />
       </div>
