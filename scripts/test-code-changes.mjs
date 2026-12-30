@@ -225,6 +225,50 @@ function tenFiles() {
   return { ...env, files, edits, initial, run, read, journal, inject: fn => { fault = fn } }
 }
 
+test('nested patch creates no directories before approval and rechecks the parent at commit', async () => {
+  const env = tenFiles()
+  const folder = path.join(env.project, '新版')
+  env.edits[9].filePath = '新版/src/new.txt'
+  const cancelled = await env.run(async () => {
+    assert.ok(!fs.existsSync(folder))
+    return false
+  })
+  assert.equal(cancelled.result.status, 'cancelled')
+  assert.ok(!fs.existsSync(folder))
+  env.edits[9].filePath = '../escape/src/new.txt'
+  await assert.rejects(env.run(), /超出/)
+  assert.ok(!fs.existsSync(path.join(env.project, '..', 'escape')))
+  env.edits[9].filePath = '新版/src/new.txt'
+  const other = path.join(env.project, 'existing')
+  fs.mkdirSync(other)
+  await assert.rejects(env.run(async () => {
+    fs.symlinkSync(other, folder, 'junction')
+    return true
+  }), /链接|联接/)
+  assert.deepEqual(fs.readdirSync(other), [])
+  assert.deepEqual(env.read(), env.initial)
+})
+
+test('nested patch rolls back new empty directories but preserves pre-existing and externally populated ones', async () => {
+  for (const external of [false, true]) {
+    const env = tenFiles()
+    const existing = path.join(env.project, 'existing')
+    const folder = path.join(existing, '新版')
+    fs.mkdirSync(existing)
+    env.edits.unshift(...['src/one.txt', 'src/two.txt', 'docs/guide.txt'].map(name =>
+      ({ action: 'create', filePath: 'existing/新版/' + name, content: 'new' })))
+    env.inject(file => {
+      if (file !== env.files[2]) return
+      if (external) fs.writeFileSync(path.join(folder, 'mine.txt'), 'mine')
+      throw new Error('write failed')
+    })
+    await assert.rejects(env.run(), external ? /回滚冲突/ : /已回滚/)
+    assert.deepEqual(env.read(), env.initial)
+    assert.deepEqual(fs.readdirSync(existing), external ? ['新版'] : [])
+    if (external) assert.deepEqual(fs.readdirSync(folder), ['mine.txt'])
+  }
+})
+
 test('ten-file patch previews once, preserves local changes, BOM and CRLF, then undoes creation and deletion', async () => {
   const env = tenFiles()
   let prompts = 0

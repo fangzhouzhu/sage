@@ -44,7 +44,8 @@ export async function runProjectPatch(input: unknown, options: {
     const before = textAt(target);
     let after: string | null;
     if (action === 'create') {
-      if (before !== null || content === undefined || search !== undefined) throw new Error('新建需要未占用路径和完整正文：' + filePath);
+      if (before !== null) throw new Error('新建路径已占用：' + filePath + '。如需保留原件，请把关联文件整组放到未占用的子目录中，父目录会自动创建。');
+      if (content === undefined || search !== undefined) throw new Error('新建文件需要完整 content，不能提供 search：' + filePath);
       after = content;
     } else {
       if (options.protectExisting || before === null) throw new Error('不允许修改该文件：' + filePath);

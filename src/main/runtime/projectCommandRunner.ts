@@ -2,6 +2,7 @@ import { commandWarning } from './commandChanges';
 import { executionTimeout } from './agentRuntime';
 import type { IntentHooks } from './projectCheckpoint';
 import { textAt } from './changeSet';
+import { missingParents, ProjectDirectories } from './projectDirectories';
 import { spawn } from 'node:child_process';
 import { TextDecoder } from 'node:util';
 import { randomUUID } from 'node:crypto';
@@ -107,6 +108,7 @@ export async function runProjectCommand(command: string, options: {
     return cwd;
   };
   const cwd = authorize();
+  const parents = native?.action === 'create_file' ? missingParents(assertWorkspaceAccess(native.target, 'write')) : [];
   // A conversation has no host fallback. Reject unsupported requests before
   // showing a confirmation that could never authorize the requested action.
   const legacyIsolation = !check && operation === 'isolated' ? restrictedNode(command, options.stdin) : undefined;
@@ -197,7 +199,15 @@ export async function runProjectCommand(command: string, options: {
         output = '已精确替换 ' + target + ' 中的一处代码。';
       } else if (action === 'create_file') {
         if (!options.stdin) throw new Error('新建文件需要通过 stdin 提供完整正文。');
-        writeFileSync(file, options.stdin, { flag: 'wx', encoding: 'utf8' });
+        const directories = new ProjectDirectories();
+        try {
+          directories.create(parents);
+          writeFileSync(assertWorkspaceAccess(file, 'write'), options.stdin, { flag: 'wx', encoding: 'utf8' });
+        } catch (error) {
+          const retained = directories.rollback();
+          if (retained.length) throw new Error(String(error) + ' 已保留目录：' + retained.join('、'));
+          throw error;
+        }
         output = '已新建 ' + target + '，后续请使用此路径。';
       } else if (action === 'read_text') {
         const stat = statSync(file);

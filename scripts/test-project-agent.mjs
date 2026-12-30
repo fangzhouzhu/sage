@@ -1611,6 +1611,93 @@ test('project attachments coexist with KB excerpts and are visible without tools
 
 const fileReply = (id, name, args) => ({content:'', toolCalls:[call(id,name,args)]})
 
+test('regeneration keeps originals and verifies a linked batch in a new directory on the first attempt', async () => {
+  const files = {
+    'index.html': '<link rel="stylesheet" href="style.css"><script src="game.js"></script>',
+    'style.css': 'body { color: teal }',
+    'game.js': 'const turn = "X";',
+    'README.md': 'Open index.html',
+  }
+  const history = [{ role: 'user', content: '创建离线游戏项目和 README.md' }, { role: 'assistant', content: '已创建。' }]
+  for (const prefix of ['新版/', '']) {
+    const edits = Object.entries(files).map(([name, content]) => ({ action: 'create', filePath: prefix + name, content }))
+    const env = environment([fileReply('new', 'apply_patch', { edits }), '[COMPLETE] 已生成新版。'])
+    for (const name of Object.keys(files)) {
+      if (prefix || name === 'README.md') fs.writeFileSync(path.join(env.project, name), 'original')
+    }
+    if (!prefix) fs.mkdirSync(path.join(env.project, '新版'))
+    const dir = prefix || '新版-2/'
+    const { changes, answer } = await env.run({ message: '重新生成', history })
+    assert.equal(changes.length, 4, answer)
+    assert.equal(env.approvals.length, 1)
+    for (const [name, content] of Object.entries(files)) {
+      assert.ok(env.approvals[0].preview.includes(dir + name))
+      const original = path.join(env.project, name)
+      if (prefix || name === 'README.md') assert.equal(fs.readFileSync(original, 'utf8'), 'original')
+      else assert.ok(!fs.existsSync(original))
+      assert.equal(fs.readFileSync(path.join(env.project, dir, name), 'utf8'), content)
+    }
+    assert.ok(env.events.some(([kind,, result]) => kind === 'result' && result.output?.includes('已核对 4 个文件')))
+    assert.equal(env.modelEvents.at(-1)[2].taskStatus, 'completed')
+    definitions.assertCompatibleToolHistory(env.requests.at(-1).messages)
+  }
+})
+
+test('a named target collision or missing edits cannot turn earlier reads into a completed write', async () => {
+  const env = environment([
+    commandReply('read', { command: 'read_text', filePath: 'input.css' }),
+    commandReply('conflict', { command: 'apply_patch', edits: [
+      { action: 'create', filePath: 'new/index.html', content: '<main>new</main>' },
+      { action: 'create', filePath: 'input.css', content: 'new' },
+    ] }),
+    commandReply('missing', { command: 'apply_patch', filePath: 'input.css', stdin: 'new' }),
+    '[COMPLETE] 已创建。', '[PARTIAL] 未写入。',
+  ])
+  const { changes } = await env.run({ message: '重新生成文件 input.css 和 new/index.html' })
+  assert.equal(changes.length, 0)
+  assert.equal(env.approvals.length, 0)
+  assert.ok(!fs.existsSync(path.join(env.project, 'new')))
+  assert.match(fs.readFileSync(env.file, 'utf8'), /50px/)
+  assert.match(env.requests[2].messages.at(-1).content, /路径已占用.*子目录/)
+  assert.match(env.requests[3].messages.at(-1).content, /edits 数组.*顶层/)
+  assert.equal(env.modelEvents.at(-1)[2].taskStatus, 'partial')
+})
+
+test('apply_patch accepts a redundant primary path but never ignores conflicting inputs', async () => {
+  const filePath = 'index-v2.html'
+  const edits = [{ action: 'create', filePath, content: '<main>v2</main>' },
+    { action: 'create', filePath: 'README-v2.md', content: 'v2' }]
+  for (const native of [false, true]) {
+    const reply = (id, args) => native ? fileReply(id, 'apply_patch', args) : commandReply(id, { command: 'apply_patch', ...args })
+    const env = environment([reply('wrong', { edits, filePath: 'other.txt' }),
+      reply('ambiguous', { edits, filePath, stdin: 'different' }),
+      reply('ok', { edits, filePath, stdin: '' }), '[COMPLETE] 已生成。'])
+    const { changes, answer } = await env.run({ message: '创建新版网页文件' })
+    assert.equal(changes.length, 2, answer)
+    assert.equal(env.approvals.length, 1)
+    assert.equal(fs.existsSync(path.join(env.project, 'other.txt')), false)
+    assert.equal(fs.readFileSync(path.join(env.project, filePath), 'utf8'), edits[0].content)
+    assert.equal(env.modelEvents.at(-1)[2].taskStatus, 'completed')
+  }
+})
+
+test('create_file and stage_file create missing parents only after approval', async () => {
+  const filePath = '新版/docs/guide.txt'
+  for (const name of ['create_file', 'stage_file']) {
+    const args = name === 'create_file' ? { filePath, stdin: 'body' } : { filePath, content: 'body', index: 1, total: 1 }
+    const env = environment([fileReply('create', name, args), '[COMPLETE] 已创建。'])
+    let approved = false
+    const { changes, answer } = await env.run({ message: '创建文件 guide.txt', confirmTool: async () => {
+      assert.ok(!fs.existsSync(path.join(env.project, '新版')))
+      approved = true
+      return true
+    } })
+    assert.ok(approved)
+    assert.equal(changes.length, 1, answer)
+    assert.equal(fs.readFileSync(path.join(env.project, filePath), 'utf8'), 'body')
+  }
+})
+
 test('equivalent reads share one receipt and stalled exploration narrows to native edits before verification', async () => {
   const env = environment([
     fileReply('r1','read_text',{filePath:'input.css'}),

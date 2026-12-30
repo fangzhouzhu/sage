@@ -5,6 +5,7 @@ import { TextDecoder } from 'node:util';
 import { dataRoot } from './dataLocation';
 import { atomicWriteJsonSync } from './persistence';
 import { assertWorkspaceAccess } from './workspaces';
+import { missingParents, ProjectDirectories } from './projectDirectories';
 import { prepareFileOperation, validateFileOperation, type FileOperationPlan } from './fileOperations';
 
 export function textAt(file: string): string | null {
@@ -18,7 +19,7 @@ export function textAt(file: string): string | null {
 }
 
 export type Edit = { filePath: string; before: string | null; after: string | null };
-type Prepared = Edit & { plan: FileOperationPlan; mode?: number };
+type Prepared = Edit & { plan: FileOperationPlan; mode?: number; parents: string[] };
 export function prepareEdit(edit: Edit, restore = false): Prepared {
   const { filePath, before, after } = edit;
   if (before === after) throw new Error('没有内容变化：' + filePath);
@@ -27,12 +28,13 @@ export function prepareEdit(edit: Edit, restore = false): Prepared {
   assertWorkspaceAccess(filePath, after === null ? 'delete' : 'write');
   // Compensation needs the reverse permission too.
   assertWorkspaceAccess(filePath, before === null ? 'delete' : 'write');
-  if (!fs.statSync(path.dirname(filePath)).isDirectory()) throw new Error('目标目录不存在。');
+  const parents = missingParents(filePath);
+  if (parents.length && (before !== null || restore)) throw new Error('目标目录不存在。');
   const plan = prepareFileOperation(after === null ? 'delete_file' : 'write_file',
     after === null ? { filePath } : { filePath, content: after, createOnly: before === null, existingOnly: before !== null },
     { restoreSnapshot: restore })!;
   if (textAt(filePath) !== before) throw new Error('文件已有后续修改，无法安全操作：' + filePath);
-  return { ...edit, plan, mode: before === null ? undefined : fs.statSync(filePath).mode };
+  return { ...edit, plan, parents, mode: before === null ? undefined : fs.statSync(filePath).mode };
 }
 
 function write(edit: Prepared) {
@@ -81,12 +83,14 @@ export function commitEdits(edits: Prepared[], publish: () => () => void, signal
   persist('prepared');
   let unpublish: (() => void) | undefined;
   const undo: Prepared[] = [];
+  const directories = new ProjectDirectories();
   try {
     for (const [index, edit] of edits.entries()) {
       signal?.throwIfAborted();
       const step = progress[index];
       step.status = 'writing';
       persist('applying');
+      directories.create(edit.parents);
       write(edit);
       step.status = 'written';
       const reverse = prepareEdit({ filePath: edit.filePath, before: edit.after, after: edit.before }, true);
@@ -121,6 +125,7 @@ export function commitEdits(edits: Prepared[], publish: () => () => void, signal
       }
       try { persist('rolling_back', String(error)); } catch { /* Attempt all restorations even if storage is full. */ }
     }
+    conflicts.push(...directories.rollback());
     let warning = '';
     try { persist(conflicts.length ? 'conflict' : 'rolled_back', String(error)); }
     catch { warning = '恢复进度保存失败。'; }
