@@ -1,7 +1,8 @@
+import { TextDecoder } from 'node:util';
 import { tool, type RegisteredTool } from "./registeredTool";
 import { toolSchemas } from './schemas';
 import { currentToolSignal, fetchWithToolSignal as fetch } from '../runtime/toolContext';
-import { dailyRankingText, isDailyRanking } from '../runtime/githubTrending';
+import { rankingPeriod, rankingText } from '../runtime/githubTrending';
 import { extractReportImages } from '../runtime/reportImages';
 import { requestReportImage } from '../runtime/reportImageRequest';
 import { normalizeText, decodeHtmlEntities, stripHtml } from './webText';
@@ -28,25 +29,45 @@ async function fetchPublicPage(url: string, headers: Record<string, string>, sig
   throw new Error('网页重定向过多');
 }
 
+async function publicText(response: Response) {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let html = '', size = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) return html + decoder.decode();
+    size += value.byteLength;
+    if (size > 3 * 1024 * 1024) {
+      await reader.cancel();
+      throw new Error('网页超过 3 MiB，请改读具体文章。');
+    }
+    html += decoder.decode(value, { stream: true });
+  }
+}
+
 export const fetchUrlTool = tool(
   async ({ url, maxLength, publicOnly }) => {
     const limit = Math.min(Math.max(maxLength ?? 4000, 500), 12000);
     try {
       const headers = { 'user-agent': 'Mozilla/5.0' };
-      const deadline = AbortSignal.timeout(30000);
+      const deadline = AbortSignal.timeout(publicOnly ? 15000 : 30000);
       const toolSignal = publicOnly ? currentToolSignal() : undefined;
       const signal = toolSignal ? AbortSignal.any([deadline, toolSignal]) : deadline;
       const read = async () => {
         signal.throwIfAborted();
         const page = publicOnly ? await fetchPublicPage(url, headers, signal) : undefined;
         const res = page?.response ?? await fetch(url, { headers, signal });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return { sourceUrl: page?.url || res.url || url, html: await res.text() };
+        if (!res.ok) {
+          await res.body?.cancel();
+          throw new Error(`HTTP ${res.status}`);
+        }
+        return { sourceUrl: page?.url || res.url || url, html: publicOnly ? await publicText(res) : await res.text() };
       };
       // Retry this idempotent public read once on a dropped connection. Both
       // attempts share the deadline and run the same DNS and redirect checks.
       const { sourceUrl, html } = await read().catch((error: NodeJS.ErrnoException) => {
-        if (!publicOnly || signal.aborted || error.code !== 'ECONNRESET' || !isDailyRanking(url)) throw error;
+        if (!publicOnly || signal.aborted || error.code !== 'ECONNRESET' || !rankingPeriod(url)) throw error;
         return read();
       });
       const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -54,9 +75,10 @@ export const fetchUrlTool = tool(
         ? normalizeText(decodeHtmlEntities(stripHtml(titleMatch[1])))
         : "无标题";
 
-      if (isDailyRanking(sourceUrl)) {
-        const ranking = dailyRankingText(html, limit, stripHtml);
-        if (!ranking) return '网页抓取失败: GitHub 日榜缺少可识别的仓库列表，无法确认排名。';
+      const period = rankingPeriod(sourceUrl);
+      if (period) {
+        const ranking = rankingText(html, limit, stripHtml, period);
+        if (!ranking) return '网页抓取失败: GitHub 榜单缺少可识别的仓库列表或统计周期不符，无法确认排名。';
         return `网页标题: ${title}\n链接: ${sourceUrl}\n\n正文:\n${ranking}`;
       }
 

@@ -84,8 +84,11 @@ public static class RestrictedNode {
             desktop = Marshal.StringToHGlobalUni(@"winsta0\default"), flags = 0x101, input = GetStdHandle(-10), output = GetStdHandle(-11), error = GetStdHandle(-12) };
         foreach (var h in new [] { si.input, si.output, si.error }) Check(SetHandleInformation(h, 1, 1));
         var cwd = Environment.SystemDirectory;
-        var args = new StringBuilder("node --permission --no-addons --max-old-space-size=256 ");
+        bool python = Environment.GetEnvironmentVariable("SAGE_GUEST") == "python";
+        var args = new StringBuilder(python ? "\"" + exe + "\" -I -B -S -X utf8 " : "node --permission --no-addons --max-old-space-size=256 ");
         var snapshot = Environment.GetEnvironmentVariable("SAGE_SNAPSHOT");
+        if (python && (String.IsNullOrEmpty(snapshot) || syntaxOnly))
+            throw new InvalidOperationException("Python accepts stdin only");
         if (String.IsNullOrEmpty(snapshot)) {
             args.Append(syntaxOnly ? "--check -" : "-");
         } else {
@@ -100,22 +103,28 @@ public static class RestrictedNode {
             acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.ReadAndExecute,
                 InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
             Directory.SetAccessControl(cwd, acl);
-            // The copy contains no links. Avoid Node probing ancestors outside its ACL.
-            args.Append("--preserve-symlinks --preserve-symlinks-main ");
-            args.Append("\"--allow-fs-read=").Append(cwd).Append("\" ");
-            if (Environment.GetEnvironmentVariable("SAGE_WORKSPACE") == "1") {
-                var dist = Path.Combine(cwd, "dist");
-                if ((File.GetAttributes(dist) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidOperationException("Invalid output directory");
-                var writable = Directory.GetAccessControl(dist);
-                writable.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.Write,
-                    InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
-                Directory.SetAccessControl(dist, writable);
-                args.Append("\"--allow-fs-write=").Append(dist).Append("\" ");
+            if (python) {
+                if (entry != "-" || exe != Path.Combine(cwd, "python.exe"))
+                    throw new InvalidOperationException("Invalid Python runtime");
+                args.Append("-");
+            } else {
+                // The copy contains no links. Avoid Node probing ancestors outside its ACL.
+                args.Append("--preserve-symlinks --preserve-symlinks-main ");
+                args.Append("\"--allow-fs-read=").Append(cwd).Append("\" ");
+                if (Environment.GetEnvironmentVariable("SAGE_WORKSPACE") == "1") {
+                    var dist = Path.Combine(cwd, "dist");
+                    if ((File.GetAttributes(dist) & FileAttributes.ReparsePoint) != 0)
+                        throw new InvalidOperationException("Invalid output directory");
+                    var writable = Directory.GetAccessControl(dist);
+                    writable.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(sid), FileSystemRights.Write,
+                        InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+                    Directory.SetAccessControl(dist, writable);
+                    args.Append("\"--allow-fs-write=").Append(dist).Append("\" ");
+                }
+                if (Environment.GetEnvironmentVariable("SAGE_TEST") == "1") args.Append("--test --test-isolation=none ");
+                else if (String.IsNullOrEmpty(entry)) throw new InvalidOperationException("Missing entry");
+                args.Append(entry);
             }
-            if (Environment.GetEnvironmentVariable("SAGE_TEST") == "1") args.Append("--test --test-isolation=none ");
-            else if (String.IsNullOrEmpty(entry)) throw new InvalidOperationException("Missing entry");
-            args.Append(entry);
         }
         Info info;
         // Bound total committed memory, including external buffers. Kill the
@@ -124,8 +133,16 @@ public static class RestrictedNode {
         Check(job != IntPtr.Zero);
         var limits = new JobLimits { flags = 0x2100, processMemory = (UIntPtr)(512 * 1024 * 1024) };
         Check(SetInformationJobObject(job, 9, ref limits, Marshal.SizeOf(limits)));
-        Check(CreateProcess(exe, args, IntPtr.Zero, IntPtr.Zero, true,
-            0x00080004, IntPtr.Zero, cwd, ref si, out info)); // suspended
+        // PowerShell reconstructs PATH even with a restricted launcher env.
+        // Supply the guest its own double-NUL-terminated Unicode block.
+        var block = new StringBuilder();
+        foreach (var key in new [] { "APPDATA", "LOCALAPPDATA", "SystemRoot", "TEMP", "TMP", "USERPROFILE" })
+            block.Append(key).Append("=").Append(Environment.GetEnvironmentVariable(key)).Append('\0');
+        var env = Marshal.StringToHGlobalUni(block.Append('\0').ToString());
+        try {
+            Check(CreateProcess(exe, args, IntPtr.Zero, IntPtr.Zero, true,
+                0x00080404, env, cwd, ref si, out info)); // suspended, Unicode environment
+        } finally { Marshal.FreeHGlobal(env); }
         try {
             Check(AssignProcessToJobObject(job, info.process));
             Check(ResumeThread(info.thread) != UInt32.MaxValue);

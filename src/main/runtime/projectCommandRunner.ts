@@ -9,12 +9,12 @@ import { prepareFileOperation, validateFileOperation } from './fileOperations';
 import { readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { currentProjectDirectory, currentProjectRoot } from './projectContext';
-import { assertWorkspaceAccess, projectExecution, trackWorkspaceCommand } from './workspaces';
+import { assertWorkspaceAccess, isConversationWorkspace, projectExecution, trackWorkspaceCommand } from './workspaces';
 import { isProjectOperationAllowed } from './toolPermissions';
 import { inspectProjectPath } from './projectInspection';
 import { type SafeStep, hostRisk, inspectEnvironment, safeCheck } from './projectRisk';
 import { snapshotProject, stageCompiler, verifySource } from './projectSandbox';
-import { nodeLauncher, restrictedNode } from './restrictedNode';
+import { nodeLauncher, pythonLauncher, restrictedNode, stagePython } from './restrictedNode';
 import { toolPolicies } from '../tools/policy';
 import { projectApprovalMode, resolveApprovalRequirement } from './approvalMode';
 import { runWithSignal } from './async';
@@ -65,6 +65,8 @@ export async function runProjectCommand(command: string, options: {
   native?: { action: 'create_file' | 'read_text' | 'list_files' | 'replace_text'; target: string; lines?: number; startLine?: number; search?: string };
   protectExisting?: boolean;
   stdin?: string;
+  // Internal flag, never accepted from a model command.
+  dataOnly?: boolean;
   signal?: AbortSignal;
   confirm?: (request: ToolApprovalRequest) => Promise<boolean>;
   approval?: import('./projectReplay').ProjectReplay['approval'];
@@ -84,7 +86,11 @@ export async function runProjectCommand(command: string, options: {
   const mode = native ? undefined : projectExecution(root, true);
   if (mode && !isProjectOperationAllowed('read')) throw new Error('当前智能体权限禁止该项目操作。');
   const workspace = !native && /^workspace_check(?:\s|$)/i.test(command.trim());
-  const check = mode && approvalMode ? safeCheck(workspace ? command.trim().replace(/^workspace_check/i, '') : command, options.stdin, !workspace && mode === 'host' && approvalMode === 'full') : undefined;
+  if (options.dataOnly && (!isConversationWorkspace(root) || mode !== 'isolated' || !options.stdin ||
+      !['node -', 'node --check -', 'python -'].includes(command))) throw new Error('普通对话仅支持隔离的标准输入脚本。');
+  const check: ReturnType<typeof safeCheck> = options.dataOnly
+    ? { kind: 'stdin', command, source: options.stdin }
+    : mode && approvalMode ? safeCheck(workspace ? command.trim().replace(/^workspace_check/i, '') : command, options.stdin, !workspace && mode === 'host' && approvalMode === 'full') : undefined;
   if (workspace && (!check || options.stdin !== undefined || !(check.kind === 'sequence' ? check.steps : [check])
     .every(step => step.kind === 'snapshot'))) throw new Error('工作区沙箱仅接受可拆解的 Node 构建和测试，不转交宿主终端。');
   if (!native && !check && /^(?:inspect_environment|verify_html|compile_ts)(?:\s|$)/i.test(command.trim()))
@@ -125,12 +131,17 @@ export async function runProjectCommand(command: string, options: {
     : check?.kind === 'snapshot' ? '在 Windows AppContainer 中运行项目源码只读副本，不开放网络、子进程或项目写入。'
     : inspectionOnly ? '仅执行受限的只读查询。'
     : check?.kind === 'sequence' ? '按顺序执行 ' + check.steps.length + ' 个受限检查，任一步失败即停止。'
+    : options.dataOnly ? 'Windows AppContainer 隔离计算，不挂载工作区，不开放网络、子进程或宿主终端。'
     : operation === 'isolated' ? 'Windows AppContainer 隔离执行，仅读取指定脚本，不授权网络和子进程。'
     : hostRisk(command) + '。宿主终端拥有本机用户权限，可访问项目外文件和网络，可能覆盖或删除文件。' + commandWarning);
   const policy = { ...toolPolicies.run_project_command };
   if (operation === 'read') policy.risk = ['read'];
   if (operation === 'write') policy.risk = ['write'];
   if (operation === 'isolated') policy.risk = ['system'];
+  if (options.dataOnly) {
+    policy.displayName = '对话隔离计算';
+    policy.description = warning;
+  }
   const checkpoint = operation === 'read' ? undefined : options.checkpoint;
   if (checkpoint && native) {
     const filePath = assertWorkspaceAccess(native.target, 'write');
@@ -149,7 +160,8 @@ export async function runProjectCommand(command: string, options: {
       ? '完整正文（' + Buffer.byteLength(options.stdin ?? '') + ' 字节）：\n' + (options.stdin || '（空内容）')
       : native?.action === 'replace_text'
         ? '修改前：\n' + native.search + '\n修改后：\n' + (options.stdin || '（删除该片段）')
-        : options.stdin === undefined ? '' : '标准输入：' + Buffer.byteLength(options.stdin) + ' 字节';
+        : options.dataOnly ? '隔离脚本及输入：\n' + options.stdin
+      : options.stdin === undefined ? '' : '标准输入：' + Buffer.byteLength(options.stdin) + ' 字节';
     approved = await runWithSignal(() => options.confirm!({
       toolName: 'run_project_command',
       args: { command, cwd, ...(native && operation === 'write' ? { filePath: native.target } : {}) },
@@ -251,7 +263,8 @@ export async function runProjectCommand(command: string, options: {
       return { status: 'completed', output: output.slice(0, 65536), outputTruncated: output.length > 65536,
         exitCode: 0, durationMs: Date.now() - executionStarted };
     }
-    const isolated = check?.kind === 'stdin' ? restrictedNode(check.command, check.source)
+    const isolated = options.dataOnly && command === 'python -' ? { ...pythonLauncher(), source: options.stdin }
+      : check?.kind === 'stdin' ? restrictedNode(check.command, check.source)
       : check?.kind === 'snapshot' ? { ...nodeLauncher(), source: check.source ?? '' }
       : legacyIsolation;
     if (check?.kind === 'environment') {
@@ -262,7 +275,8 @@ export async function runProjectCommand(command: string, options: {
       authorize();
       return { status: 'completed' as const, output, exitCode: 0, durationMs: Date.now() - executionStarted };
     }
-    const snapshot = shared ?? (check?.kind === 'snapshot' ? snapshotProject(check.entry, options.signal) : undefined);
+    const python = options.dataOnly && command === 'python -' && isolated;
+    const snapshot = python ? await stagePython(python.env.SAGE_EXE, options.signal) : shared ?? (check?.kind === 'snapshot' ? snapshotProject(check.entry, options.signal) : undefined);
     const controller = new AbortController();
     const revoked = new AbortController();
     const signal = AbortSignal.any([controller.signal, revoked.signal, ...(options.signal ? [options.signal] : [])]);
@@ -276,7 +290,12 @@ export async function runProjectCommand(command: string, options: {
         const { executable, args, fallback } = isolated ? { ...isolated, fallback: undefined } : projectShell(command);
         // A nested Node test runner otherwise may skip its suite and still exit successfully.
         const env: NodeJS.ProcessEnv = { ...(isolated?.env ?? process.env) };
-        if (check?.kind === 'snapshot' && snapshot) {
+        if (python && snapshot) {
+          env.SAGE_SNAPSHOT = snapshot.root;
+          env.SAGE_EXE = join(snapshot.root, 'python.exe');
+          env.SAGE_ENTRY = '-';
+          authorize();
+        } else if (check?.kind === 'snapshot' && snapshot) {
           env.SAGE_SNAPSHOT = snapshot.root;
           if (shared) env.SAGE_WORKSPACE = '1';
           env.SAGE_TEST = check.test ? '1' : '0';
@@ -327,14 +346,14 @@ export async function runProjectCommand(command: string, options: {
           const output = [shared ? 'Windows 工作区沙箱，含依赖副本，dist 仅临时写入。' : check?.kind === 'snapshot' && (check.compiler
               ? '已使用 Sage 内置 TypeScript 编译器检查副本，未安装项目依赖或写回产物。'
               : 'Windows 沙箱运行只读副本，未启动包管理器，未复制依赖或写回项目。'),
-            check?.kind === 'stdin' && 'Windows 沙箱单文件检查。', Buffer.concat(stdout).toString('utf8').trimEnd(), errorOutput && `stderr:\n${errorOutput}`, truncated && '…（输出超过 64 KiB，已截断）'].filter(Boolean).join('\n');
+            check?.kind === 'stdin' && (options.dataOnly ? 'Windows 沙箱隔离计算。' : 'Windows 沙箱单文件检查。'), Buffer.concat(stdout).toString('utf8').trimEnd(), errorOutput && `stderr:\n${errorOutput}`, truncated && '…（输出超过 64 KiB，已截断）'].filter(Boolean).join('\n');
           resolve({ processExited: code !== null || exitSignal !== null, status: cancelled ? 'cancelled' : code === 0 && !launchError && !timedOut ? 'completed' : 'failed', output, error, durationMs: Date.now() - executionStarted, exitCode: code, fallback });
         });
       });
     } finally {
       untrack();
       clearTimeout(timer);
-      if (!shared) snapshot?.dispose();
+      if (!shared) await snapshot?.dispose();
     }
   };
   return !check && options.wrapExecution ? options.wrapExecution(run) : run();

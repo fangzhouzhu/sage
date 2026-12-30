@@ -1,7 +1,8 @@
 import MarkdownIt from 'markdown-it';
 import type { ReportImageAsset } from './reportImages';
 
-const markdown = new MarkdownIt({ html: false, breaks: true, linkify: false });
+const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true });
+markdown.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 // Only downloaded and decoded image bytes reach Chromium; remote URLs never do.
 markdown.renderer.rules.image = (tokens, index, _options, env) => {
   const token = tokens[index];
@@ -20,13 +21,20 @@ const defaultValidateLink = markdown.validateLink.bind(markdown);
 markdown.validateLink = url => /^(https?:\/\/|mailto:|#)/i.test(url) && defaultValidateLink(url);
 
 /** One print template for every task domain; formatting never rewrites findings. */
-export function createReportHtml(title: string, content: string, images = new Map<string, ReportImageAsset>()): { html: string; landscape: boolean } {
+export function createReportHtml(title: string, content: string, images = new Map<string, ReportImageAsset>()): { html: string; landscape: boolean; links: Set<string> } {
   const tokens = markdown.parse(content, {});
   if (tokens[0]?.type === 'heading_open' && tokens[1]?.type === 'inline' &&
       tokens[1].content.trim() === title.trim()) tokens.splice(0, 3);
+  const links = new Set<string>();
   let maxColumns = 0;
   let columns = 0;
   for (const [index, token] of tokens.entries()) {
+    for (const item of token.children ?? []) {
+      const href = item.type === 'link_open' && item.attrGet('href');
+      if (typeof href === 'string' && /^https?:\/\//i.test(href)) {
+        try { links.add(new URL(href).href); } catch { throw new Error('报告中包含无效的来源链接。'); }
+      }
+    }
     if (token.type === 'tr_open') columns = 0;
     if (token.type === 'th_open') maxColumns = Math.max(maxColumns, ++columns);
     // A row longer than a page must flow immediately instead of leaving a blank page.
@@ -41,7 +49,7 @@ export function createReportHtml(title: string, content: string, images = new Ma
   const landscape = maxColumns >= 6;
   const body = markdown.renderer.render(tokens, markdown.options, { images });
   const safeTitle = markdown.utils.escapeHtml(title);
-  return { landscape, html: `<!doctype html>
+  return { landscape, links, html: `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${safeTitle}</title><style>

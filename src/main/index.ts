@@ -88,7 +88,7 @@ import { codexReview } from './runtime/codexAdapter';
 import { defaultToolPermissions, getToolPermissions, isProjectOperationAllowed, withToolPermissions } from './runtime/toolPermissions';
 import { deckIntent } from '../shared/artifactRequirements';
 import { conversationWorkspace } from './runtime/workspaces';
-import { wantsConversationCommands } from './runtime/commandRouting';
+import { wantsChatResearch, wantsConversationCommands } from './runtime/commandRouting';
 import { fileTools } from './tools/fileTools';
 import { toolPolicies } from './tools/policy';
 import { assertModelAvailable, modelThinkingLevel } from '../shared/modelAvailability';
@@ -956,7 +956,9 @@ ipcMain.handle(
     const projectId = conversation?.projectId;
     const selectedKnowledgeBaseId = conversation?.knowledgeBaseId;
     const checkpointStore = projectId && conversationId ? projectRunStore(conversationId) : undefined;
-    const commandWorkspace = !deckIntent(message) && !/^\/(mcp|plugin)\b/.test(message.trim()) && !selectedKnowledgeBaseId && !ragOnly && !fileIds?.length && !kbIds?.length && wantsConversationCommands(message, history);
+    const interactive = !deckIntent(message) && !/^\/(mcp|plugin)\b/.test(message.trim()) && !selectedKnowledgeBaseId && !ragOnly && !fileIds?.length && !kbIds?.length;
+    const researchChat = interactive && !projectId && retryContext === undefined && wantsChatResearch(message);
+    const commandWorkspace = interactive && !researchChat && wantsConversationCommands(message, history);
     const manageCheckpoint = checkpointStore && retryContext === undefined &&
       (/^\/(?:checkpoint|discard)$/.test(message.trim()) || replayCommand.test(message.trim()));
     const approvalProject = projectId && !manageCheckpoint ? getProject(projectId) : undefined;
@@ -970,6 +972,12 @@ ipcMain.handle(
       ...defaultToolPermissions,
       enabledToolNames: Object.keys(toolPolicies).filter(name => !fileToolNames.has(name) || ['open_url', 'open_path', 'reveal_in_folder'].includes(name)),
     };
+    if (researchChat && profile) {
+      const { enabledToolNames } = profile.tools;
+      const names = permissions.enabledToolNames.filter(name => !enabledToolNames.length || enabledToolNames.includes(name));
+      // An empty list means unrestricted, so represent an empty intersection explicitly.
+      Object.assign(permissions, profile.tools, { enabledToolNames: names.length ? names : ['__none__'] });
+    }
     return trackShutdownWork(() => withConversationModel(conversation?.modelSelection, () => {
     let memory = privateMemory(savedMemory,[getChatProvider(),getAgentProvider(),getRagProvider()]);
     return withProjectRoot(root, () => withToolPermissions(projectId && profile ? profile.tools : permissions, async () => {
@@ -1381,7 +1389,7 @@ ipcMain.handle(
       }
       if (typeof retryContext === 'string') {
         const route = resolveRouteDecision(message, {
-          forceAgent: Boolean(currentProjectRoot()) || commandWorkspace || useAgent || Boolean(profile?.models.forceAgent),
+          forceAgent: Boolean(currentProjectRoot()) || researchChat || commandWorkspace || useAgent || Boolean(profile?.models.forceAgent),
         });
         const agentModel = route.useTools || route.useAdvancedModel;
         if (requestAttachments.length) await checkVision(agentModel ? getAgentProvider() : getChatProvider(), agentModel ? getAgentModel() : getChatModel());
@@ -1456,7 +1464,7 @@ ipcMain.handle(
         activeAgent?.knowledge.fallbackToChat ??
         knowledgeOptions.fallbackToChat ??
         !effectiveRagOnly;
-      const forceAgent = Boolean(currentProjectRoot()) || useAgent || Boolean(activeAgent?.models.forceAgent);
+      const forceAgent = Boolean(currentProjectRoot()) || researchChat || useAgent || Boolean(activeAgent?.models.forceAgent);
       const hasInputImages = requestAttachments.length > 0;
       const useFileRag = Array.isArray(fileIds) && fileIds.length > 0;
       const hasSelectedKbs =
@@ -1915,7 +1923,7 @@ ${context}
           signal,
           matchedSkill?.skill,
           requestToolApproval,
-          { session: requestConversationId ?? undefined, onPreview, onStep, onWebStart },
+          { session: requestConversationId ?? undefined, researchChat, onPreview, onStep, onWebStart },
           activeAttachments,
         );
       } else {

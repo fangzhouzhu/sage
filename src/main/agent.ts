@@ -940,7 +940,8 @@ function detectLocalSystemToolCall(
  */
 async function preCallTools(
   history: ChatMessage[], userMessage: string,
-  runBatch: (calls: CompatibleToolCall[], append: (id: string, content: string) => void) => Promise<void>,
+  runBatch: (calls: CompatibleToolCall[], append: (id: string, content: string) => void, introduction?: string) => Promise<void>,
+  prepareResearch = false,
 ): Promise<PreCalledResult[]> {
   const results: PreCalledResult[] = [];
   const run = async (toolName: string, ...inputs: Record<string, unknown>[]) => {
@@ -952,6 +953,19 @@ async function preCallTools(
     let next = 0;
     await runBatch(calls, (_, result) => results.push({ toolName, args: inputs[next++], result }));
   };
+  if (prepareResearch) {
+    const args = { command: 'Get-Date' };
+    await runBatch([{ id: 'precall_0', type: 'function', function: {
+      name: 'run_project_command', arguments: JSON.stringify(args),
+    } }], (_, result) => results.push({ toolName: 'run_project_command', args, result }),
+    /pdf/i.test(userMessage) ? '我会先确认日期范围，核对原文后把详细内容整理成 PDF。' : '我会先确认日期范围，再核对原始来源。');
+    if (/github/i.test(userMessage) && /热门|热榜|周榜|trending/i.test(userMessage) &&
+        /(?:最近|过去|近)\s*[7七]\s*天|周榜|weekly/i.test(userMessage) &&
+        !/仅限|只查|日榜|月榜|不要|不用|无需|禁止|https?:\/\//i.test(userMessage) && isToolAllowed('fetch_url')) {
+      await run('fetch_url', { url: 'https://github.com/trending?since=weekly', publicOnly: true, maxLength: 10000 });
+    }
+    return results;
+  }
   const local = detectLocalSystemToolCall(userMessage, history);
   const url = userMessage.match(/https?:\/\/[^\s）\)。，！？]+/)?.[0];
   const expression = extractMathExpression(userMessage);
@@ -1095,7 +1109,7 @@ export async function chatWithAgent(
   signal?: AbortSignal,
   skill?: SkillConfig | null,
   confirmTool?: (request: ToolApprovalRequest) => Promise<boolean>,
-  routeOverride?: Partial<RouteConfig> & ChatProgress & { webOnly?: boolean; session?: string },
+  routeOverride?: Partial<RouteConfig> & ChatProgress & { webOnly?: boolean; session?: string; researchChat?: boolean },
   attachments: ImageAttachment[] = [],
 ): Promise<string> {
   const route: RouteConfig = {
@@ -1151,6 +1165,10 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   }
 
   const webOnly = routeOverride?.webOnly;
+  const research = routeOverride?.researchChat && routeOverride.session && !attachments.length && !webOnly && !plan?.strict
+    ? (await import('./runtime/chatResearch')).createChatResearch(routeOverride.session, plan?.sources, plan?.strategy)
+    : undefined;
+  const reads = new Map<string, Promise<Awaited<ReturnType<typeof executeTool>>>>();
   const limits = plan?.strategy?.budget ?? { rounds: route.provider === 'ollama' ? 5 : 8, calls: 48 };
   const runtime = new AgentRuntime(newRun(), signal,
     receipt => writeAppLog('info', 'chat-tool', '对话工具回执', receipt));
@@ -1163,14 +1181,16 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   let requestedPdf = false
   let searches = 0
   const toolAllowed = (name: string) => {
+    if (name === 'run_project_command' && !research) return false
     if (reservePdf() || requestedPdf) return name === 'generate_pdf' && needsPdf()
     return !checkingSources || isWebRead(name)
   }
   const toolsForRound = () => filterAllowedTools(OPENAI_COMPATIBLE_TOOLS, tool => tool.function.name)
+    .concat(research ? [research.definition] : [])
     .filter(tool => toolAllowed(tool.function.name))
   const requestMissingWork = (messages: CompatibleMessage[], draft: string) => {
     if (!plan || requestedPdf || runtime.state.round >= limits.rounds || runtime.state.calls >= limits.calls ||
-        runtime.state.steps?.some(step => isMutation(step.name) || step.status === 'denied')) return false
+        runtime.state.steps?.some(step => (isMutation(step.name) && step.name !== 'run_project_command') || step.status === 'denied')) return false
     const missing = plan.missingSources()
     if (missing.length && !checkingSources && isToolAllowed('fetch_url') && !reservePdf()) {
       checkingSources = true
@@ -1188,13 +1208,37 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const dispatch = async (call: CompatibleToolCall, defer = false) => {
     if (cancelled) return '工具调用已取消。';
     const name = call.function.name;
+    if (name === 'run_project_command' && !research) return '当前入口不允许执行命令。'
     if (!toolAllowed(name)) return requestedPdf || reservePdf() ? '仅保留所需的 PDF 生成操作，不要重复写入。' : '补查来源时只允许搜索和读取网页。'
     if (name === 'web_search' && plan?.strategy && ++searches > plan.strategy.budget.searches)
       return '已达到搜索上限，请根据已有资料回答。'
     const outcome = await runtime.dispatch(call, limits, async (args, toolSignal) => {
+      const options = { signal: toolSignal, confirm: confirmTool };
+      if (name === 'run_project_command' && research) {
+        const command = typeof args.command === 'string' ? args.command.slice(0, 80) : '';
+        const script = typeof args.stdin === 'string' ? args.stdin.slice(0, 16384) : '';
+        onToolCall(name, script ? { target: command, command: command + '\n' + script }
+          : { command, target: command + '（内置查询）' });
+        return research.run(args, options);
+      }
+      if (name === 'fetch_url' && (research || plan?.strategy)) args.publicOnly = true;
       if (!defer) onToolCall(name, args);
-      return executeTool(name, args, { signal: toolSignal, confirm: confirmTool });
+      if (name !== 'fetch_url' || !args.publicOnly || !isToolAllowed(name) || requiresToolConfirmation(name))
+        return executeTool(name, args, options);
+      // Share identical in-flight reads only inside this turn. Keep retries
+      // possible after a failure and never reuse an approval.
+      const key = JSON.stringify([String(args.url).split('#')[0], args.maxLength]);
+      const pending = reads.get(key);
+      if (pending) return pending;
+      const read = executeTool(name, args, options);
+      reads.set(key, read);
+      try {
+        const receipt = await read;
+        if (receipt.status !== 'completed' || !/^网页标题[:：]/.test(receipt.result)) reads.delete(key);
+        return receipt;
+      } catch (error) { reads.delete(key); throw error; }
     }, {
+      awaitCancellation: name === 'run_project_command',
       maxRepeats: !isMutation(name) && name !== 'read_file' ? 2 : undefined,
       classify: value => value.status ?? 'completed',
     });
@@ -1231,7 +1275,8 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
       append(call.id, value);
     }, () => cancelled, name => !requiresToolConfirmation(name));
   };
-  const preResults = webOnly ? [] : await preCallTools(history, userMessage, runBatch);
+  const preResults = webOnly || (research && !plan?.strategy) ? [] : await preCallTools(history, userMessage, runBatch,
+    !!(research?.clock && plan?.strategy?.timeSensitive && !/https?:\/\//i.test(userMessage)));
   signal?.throwIfAborted();
   const stop = () => { onToken('工具调用已取消。'); return '工具调用已取消。'; };
   if (cancelled) return stop();
@@ -1257,7 +1302,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   }
 
   history = prepareHistory(history,undefined,userMessage).recent;
-  if (!webOnly && !hasUsableRecommendationEvidence(userMessage, preResults)) {
+  if (!webOnly && !research && !hasUsableRecommendationEvidence(userMessage, preResults)) {
     const safeReply = buildWeakEvidenceRecommendationReply();
     onToken(safeReply);
     return safeReply;
@@ -1266,7 +1311,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   const basePrompt = webOnly
     ? [buildSystemPrompt(skill, { request: userMessage, model: route.model }), WEB_SEARCH_PROMPT].join("\n\n")
     : buildSystemPrompt(skill, { request: userMessage, model: route.model, enableTools: true });
-  const toolPrompt = [basePrompt, plan?.instruction, onStep && progressPrompt].filter(Boolean).join('\n\n')
+  const toolPrompt = [basePrompt, plan?.instruction, research?.instruction, onStep && progressPrompt].filter(Boolean).join('\n\n')
   if (route.provider === "openai-compatible") {
     const summaryInstruction = buildRecommendationSummaryInstructionV2(userMessage);
     const messages: CompatibleMessage[] = [
@@ -1321,14 +1366,15 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
           stream.append(chunk);
         } else preview?.append(chunk);
       };
+      const permittedTools = toolsForRound();
       const response = await runtime.stream((signal, onActivity) => invokeOpenAICompatibleChat({
         onActivity,
         maxTokens: retryTruncated ? 16384 : undefined,
         onContent,
         settings: getOnlineSettings(),
         model: route.model,
-        messages: turnContext(messages, route.model, false, OPENAI_COMPATIBLE_TOOLS, retryTruncated ? 16384 : 8192, goal),
-        tools: toolsForRound(),
+        messages: turnContext(messages, route.model, false, permittedTools, retryTruncated ? 16384 : 8192, goal),
+        tools: permittedTools,
         thinkingLevel: onlineThinkingLevel(route.model),
         onRetry: notice => onToolCall('model_retry', { attempt: notice.attempt + 1, limit: notice.limit }),
         signal,
@@ -1455,7 +1501,7 @@ async function agentTurn(route: RouteConfig, plan: ChatDelivery | undefined,
   }
 
   // 关键词预路由：强制调用高置信度工具，不依赖小模型自己决定是否调用
-  if (preResults.length > 0 && !plan) {
+  if (preResults.length > 0 && !plan && !research) {
     const summaryInstruction = buildRecommendationSummaryInstructionV2(userMessage);
     const toolContext = preResults
       .map((r) => `[工具: ${r.toolName}]\n${r.result}`)

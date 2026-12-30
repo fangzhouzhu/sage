@@ -17,7 +17,7 @@ export function chatDeliverables(prompt: string) {
   }
   const offline = /(?:不要|无需|不用|禁止|不得|不必|不允许|不)\s*(?:联网|上网|搜索|检索|调研)|仅根据|仅使用|只根据|只使用|离线|offline|no web/i.test(prompt)
   const research = !offline && /调研|调查|查证|核实|搜索|检索|联网|收集|搜集|研究(?!报告)|research/i.test(prompt) &&
-    (files.requireFile || /报告|对比|比较|汇总|整理|表格|附上来源|注明来源|列出来源|research report/i.test(prompt))
+    (files.requireFile || /(?:调研|调查|research).{0,30}(?:最近|最新|近期|热门|周榜|recent)|报告|对比|比较|汇总|整理|表格|附上来源|注明来源|列出来源|research report/i.test(prompt))
   return { files, research }
 }
 
@@ -56,6 +56,7 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
   const instruction = [
     strategy && describeTaskStrategy(strategy),
     strategy && '先确定范围与待核实的问题，收集至少 ' + strategy.minSources + ' 个原文来源，再对照资料整理结论。缺乏依据时说明缺口。',
+    strategy && '优先核查官方公告、变更日志和仓库发布记录。按来源拆分简短搜索词，独立查询合并并行发出。按同一事件去重，区分发布时间、抓取时间、累计量与周期增量。不可将搜索摘要或未核实日期作为证据。',
     files.requireFile && '先整理内容，再用获准的工具交付' + (files.formats.join('、') || '所需') + '文件。仅依据本轮成功回执报告文件路径。若与用户要求的目录不同，明确说明实际位置和未完成的部分。不要重复写入。',
     pdfOnly && '本轮主要交付物是 PDF。用 generate_pdf 将完整分析、逐条说明、表格和所需的原文链接写入报告正文。进度只说当前阶段，不逐条播报。交付后聊天只用一两句概括范围、数量或主要发现，必要时可附一张简短的分类统计表。文件状态和位置由应用展示，不要重复路径、链接、报告正文或页数。保留重要限制。',
   ].filter(Boolean).join('\n')
@@ -66,7 +67,11 @@ export function planChatDelivery(prompt: string, allowTools: boolean) {
     async receipt(name: string, result: string, args?: unknown) {
       if (name === 'fetch_url' && strategy) {
         const source = collectTaskEvidence(result, strategy)
-        if (source) evidence.push(source)
+        if (source) {
+          const index = evidence.findIndex(entry => entry.url === source.url)
+          if (index < 0) evidence.push(source)
+          else evidence[index] = source
+        }
       }
       if (files.requireFile) {
         const { artifactPathFromToolResult } = await import('./artifactValidation')

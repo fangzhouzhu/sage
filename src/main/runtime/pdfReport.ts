@@ -1,4 +1,5 @@
 import { BrowserWindow } from 'electron';
+import { inspectReport } from './pdfInspection';
 import { createReportHtml } from './reportTemplate';
 import { prepareReportImages } from './reportImages';
 import { currentToolSignal, throwIfToolAborted } from './toolContext';
@@ -21,17 +22,32 @@ export async function renderPdfReport(title: string, content: string): Promise<B
   try {
     return await Promise.race([
       (async () => {
-        await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(report.html)}`);
-        throwIfToolAborted();
-        const pdf = await window.webContents.printToPDF({
-          pageSize: 'A4', landscape: report.landscape, printBackground: true,
-          margins: { top: 0.65, bottom: 0.65, left: 0.7, right: 0.7 },
-          displayHeaderFooter: true,
-          headerTemplate: '<div></div>',
-          footerTemplate: '<div style="width:100%;text-align:center;font-size:8px;color:#73818e;font-family:Microsoft YaHei,sans-serif">第 <span class="pageNumber"></span> / <span class="totalPages"></span> 页</div>',
-        });
-        throwIfToolAborted();
-        return pdf;
+        const print = async (html: string) => {
+          await window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+          throwIfToolAborted();
+          const pdf = await window.webContents.printToPDF({
+            pageSize: 'A4', landscape: report.landscape, printBackground: true,
+            margins: { top: 0.65, bottom: 0.65, left: 0.7, right: 0.7 },
+            displayHeaderFooter: true,
+            headerTemplate: '<div></div>',
+            footerTemplate: '<div style="width:100%;text-align:center;font-size:8px;color:#73818e;font-family:Microsoft YaHei,sans-serif">第 <span class="pageNumber"></span> / <span class="totalPages"></span> 页</div>',
+          });
+          throwIfToolAborted();
+          return pdf;
+        };
+        const pdf = await print(report.html);
+        if (!await inspectReport(pdf, report.links, signal)) return pdf;
+        // One layout-only retry. Do not regenerate content, fetch images
+        // again, or write an unverified first attempt.
+        const compact = report.html.replace('</style>', `
+          body { font-size: 10pt; line-height: 1.6; }
+          p, tr, li, blockquote { break-inside: auto; orphans: 1; widows: 1; }
+          a { word-break: break-all; }
+        </style>`);
+        const retry = await print(compact);
+        const issue = await inspectReport(retry, report.links, signal);
+        if (issue) throw new Error(issue);
+        return retry;
       })(),
       new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error('PDF 排版超时，请缩小报告后重试')), 45_000); }),
     ]);

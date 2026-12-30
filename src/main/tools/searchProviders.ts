@@ -138,7 +138,15 @@ async function collect(scopes: string[], provider: Provider, signal: AbortSignal
   return hits;
 }
 
+function releaseRepository(query: SearchQuery) {
+  if (query.sites.length !== 1) return;
+  const [site] = query.sites;
+  if (site.origin !== 'https://github.com') return;
+  return /^\/([a-z\d-]+\/[\w-][\w.-]*)\/releases\/?$/i.exec(site.pathname)?.[1];
+}
+
 export function searchOrder(query: SearchQuery): [Provider, Provider] {
+  if (releaseRepository(query)) return ['GitHub', 'Bing'];
   if (query.hosts.length === 1 && query.hosts[0] === 'site:github.com' && query.inUrl.some(part => /^\/?releases\/?$/.test(part))) {
     return ['GitHub', 'Bing'];
   }
@@ -154,7 +162,7 @@ export function searchOrder(query: SearchQuery): [Provider, Provider] {
 
 // Only explicit GitHub release queries reach the public repository index.
 // Resolve up to three distinct exact project names, never guess an owner.
-async function searchReleases(query: SearchQuery, signal: AbortSignal) {
+async function resolveRepositories(query: SearchQuery, signal: AbortSignal) {
   const words = query.words.map(word => word.toLowerCase()).filter(word =>
     /^[a-z\d][a-z\d._-]+$/.test(word) && !/^(?:or|and|github|releases?)$/.test(word));
   const names = [...new Set(words)].slice(0, 5);
@@ -170,7 +178,13 @@ async function searchReleases(query: SearchQuery, signal: AbortSignal) {
     repos.set(name, repo);
     if (repos.size === 3) break;
   }
-  return collect([...repos.values()], 'GitHub', signal, async (repo, deadline) => {
+  return [...repos.values()];
+}
+
+async function searchReleases(query: SearchQuery, signal: AbortSignal) {
+  const exact = releaseRepository(query);
+  const repos = exact ? [exact] : await resolveRepositories(query, signal);
+  return collect(repos, 'GitHub', signal, async (repo, deadline) => {
     const body = await request('GitHub', 'https://api.github.com/repos/' + repo + '/releases?per_page=10', deadline);
     const hits: SearchHit[] = [];
     for (const { html_url: url, published_at, tag_name, draft } of JSON.parse(body)) {

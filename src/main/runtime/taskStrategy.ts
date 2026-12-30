@@ -50,7 +50,13 @@ export function resolveTaskStrategy(prompt: string, now = new Date(), domainHint
   const month = /(?:最近|近)\s*([1-9]\d?|一|二|两|三|四|五|六|七|八|九|十)\s*个?月/.exec(prompt)?.[1];
   const numbers: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
   let timeScope = '以用户明确给出的时间条件为准；未指定时不得自行限定最近三个月。';
-  if (month) {
+  const days = /(?:最近|过去|近|last|past)\s*([1-9]\d{0,2}|一|二|两|三|四|五|六|七|八|九|十)\s*(?:天|日|days?\b)/i.exec(prompt)?.[1];
+  if (days && !month && !/\d{4}[-年/]\d{1,2}/.test(prompt)) {
+    const count = numbers[days] ?? Number(days);
+    const start = new Date(now);
+    start.setDate(start.getDate() - count + 1);
+    timeScope = `${localDate(start)} 至 ${localDate(now)}（含今天的 ${count} 个本地自然日，以事件或正式发布日期为准，缺失日期需标明待核实）`;
+  } else if (month) {
     const count = numbers[month] ?? Number(month);
     const start = new Date(now);
     const day = start.getDate();
@@ -66,7 +72,7 @@ export function resolveTaskStrategy(prompt: string, now = new Date(), domainHint
     officialHosts: [...new Set(policies.flatMap(p => [...p.hosts]))],
     evidenceRequired, minSources: githubDailyTop ? 1 : evidenceRequired ? 2 : 0, minHosts: policies.length && evidenceRequired ? 2 : 1,
     requireOfficialSource: policies.length > 0 && evidenceRequired,
-    timeSensitive, asOf: localDate(now), timeScope,
+    timeSensitive: timeSensitive || !!days, asOf: localDate(now), timeScope,
     budget: { searches: evidenceRequired ? 8 : 3, calls: evidenceRequired ? 24 : 15, rounds: 20, qualityRetries: 2 },
   };
 }

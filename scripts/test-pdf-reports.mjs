@@ -73,11 +73,47 @@ test('hidden print window is isolated and destroyed after success or failure', a
       isDestroyed() { return destroyed }
       destroy() { destroyed = true }
     }
-    const { renderPdfReport } = createTsLoader({ electron: { BrowserWindow: Window } })('src/main/runtime/pdfReport.ts')
+    const { renderPdfReport } = createTsLoader({ electron: { BrowserWindow: Window }, './pdfInspection': { inspectReport: async () => undefined } })('src/main/runtime/pdfReport.ts')
     if (fail) await assert.rejects(renderPdfReport('测试', '正文'), /print failed/)
     else assert.equal((await renderPdfReport('测试', '正文')).toString(), 'pdf')
     assert.equal(destroyed, true)
     assert.equal(printOptions.printBackground, true)
     assert.equal(printOptions.pageSize, 'A4')
+  }
+})
+
+test('PDF inspection requires body text, successful page callbacks and real link annotations', async () => {
+  const { links } = createReportHtml('测试', 'https://example.org/news\n\n[原文](https://example.org/doc?a=1&b=2)')
+  assert.equal(links.size, 2)
+  let text = '正文 第 1 / 1 页', pages = 1, annotations = []
+  const { inspectReport } = createTsLoader({ 'pdf-parse': async (_, { pagerender }) => {
+    await pagerender({ getTextContent: async () => ({ items: [{ str: text }] }), getAnnotations: async () => annotations })
+    return { numpages: pages }
+  } })('src/main/runtime/pdfInspection.ts')
+  const check = () => inspectReport(Buffer.alloc(0), links)
+  assert.match(await check(), /2 个来源/)
+  annotations = [...links].map(url => ({ url }))
+  assert.equal(await check(), undefined)
+  text = '第 1 / 1 页'
+  assert.match(await check(), /空白页/)
+  pages = 2
+  await assert.rejects(check(), /无法解析/)
+})
+
+test('PDF layout retries once before delivery, never overwrites on persistent inspection failure', async () => {
+  for (const persistent of [false, true]) {
+    let prints = 0
+    class Window {
+      webContents = { setWindowOpenHandler() {}, on() {}, printToPDF: async () => Buffer.from(String(++prints)) }
+      async loadURL() {}
+      isDestroyed() { return false }
+      destroy() {}
+    }
+    const { renderPdfReport } = createTsLoader({ electron: { BrowserWindow: Window },
+      './pdfInspection': { inspectReport: async () => prints === 1 || persistent ? '空白页' : undefined },
+    })('src/main/runtime/pdfReport.ts')
+    if (persistent) await assert.rejects(renderPdfReport('测试', '正文'), /空白页/)
+    else assert.equal((await renderPdfReport('测试', '正文')).toString(), '2')
+    assert.equal(prints, 2)
   }
 })

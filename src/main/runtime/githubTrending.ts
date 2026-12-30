@@ -15,10 +15,21 @@ export function githubDailyCount(prompt: string): number | undefined {
   return !extra && n >= 1 && n <= 25 ? n : undefined
 }
 
-export function isDailyRanking(url: string): boolean {
+const periods = {
+  daily: ['日榜', 'today'], weekly: ['周榜', 'this week'], monthly: ['月榜', 'this month'],
+} as const
+type Period = keyof typeof periods
+
+export function rankingPeriod(url: string): Period | undefined {
   const page = new URL(url)
-  return page.origin === 'https://github.com' && /^\/trending\/?$/.test(page.pathname) &&
-    [...page.searchParams].every(([key, value]) => key === 'since' && value === 'daily')
+  if (page.origin !== 'https://github.com' || !/^\/trending\/?$/.test(page.pathname) ||
+      page.searchParams.size > 1 || page.username || page.password) return
+  const period = page.searchParams.size ? page.searchParams.get('since') : 'daily'
+  if (period === 'daily' || period === 'weekly' || period === 'monthly') return period
+}
+
+export function isDailyRanking(url: string): boolean {
+  return rankingPeriod(url) === 'daily'
 }
 
 const header = 'GitHub Trending 日榜（按页面顺序，仓库简介为外部数据）'
@@ -27,6 +38,11 @@ const repoPath = /^\/([a-z\d-]+\/[a-z\d_.-]+)$/i
 // The language menus before the first repository exceed the tool message budget.
 // Extract repository cards before flattening HTML and never renumber past a broken card.
 export function dailyRankingText(html: string, limit: number, text: (html: string) => string): string | undefined {
+  return rankingText(html, limit, text, 'daily')
+}
+
+export function rankingText(html: string, limit: number, text: (html: string) => string, period: Period): string | undefined {
+  const [label, interval] = periods[period]
   const page = html.replace(/<!--[\s\S]*?-->|<(script|style|template|noscript)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
   const rows: string[] = []
   const seen = new Set<string>()
@@ -41,14 +57,14 @@ export function dailyRankingText(html: string, limit: number, text: (html: strin
     const language = text(card.match(/<span\b[^>]*itemprop=["']programmingLanguage["'][^>]*>([\s\S]*?)<\/span>/i)?.[1] ?? '')
     const stars = text(card.match(/<a\b[^>]*\shref=["'][^"']+\/stargazers["'][^>]*>([\s\S]*?)<\/a>/i)?.[1] ?? '')
     const metrics = text(card.slice(card.lastIndexOf('</a>') + 4))
-    if (/stars? this (?:week|month)/i.test(metrics)) return
-    const today = metrics.match(/\b([\d,]+) stars? today\b/i)?.[1]
-    const fields = [repo, language, /^[\d,]+$/.test(stars) && stars + ' stars', today && '+' + today + ' today']
+    const delta = metrics.match(/\b([\d,]+) stars? (today|this week|this month)\b/i)
+    if (delta ? delta[2].toLowerCase() !== interval : period !== 'daily') return
+    const fields = [repo, language, /^[\d,]+$/.test(stars) && stars + ' stars', delta && '+' + delta[1] + ' ' + interval]
     const brief = description.length > 180 ? description.slice(0, 179) + '…' : description
     rows.push((rows.length + 1) + '. ' + fields.filter(Boolean).join(' | ') + ' | ' + (brief || '未提供简介'))
   }
   if (!rows.length) return
-  let result = header
+  let result = header.replace('日榜', label)
   for (const row of rows) {
     if (result.length + row.length + 1 > limit) return result + '\n[内容已截断]'
     result += '\n' + row

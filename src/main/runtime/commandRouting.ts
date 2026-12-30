@@ -54,6 +54,18 @@ export function wantsNewArtifact(message: string, history: ChatMessage[]): boole
   return /新建|创建|另存|重新生成|再(?:写|做|生成)|(?:写|做|生成)(?:一|另|个|新)|\b(?:create|new file|save as)\b/i.test(intent);
 }
 
+// Explicit data calculations and public research stay in chat. Named file
+// operations continue through the separate workspace and checkpoint route.
+export function wantsChatResearch(message: string): boolean {
+  const text = message.trim();
+  if (textOnlyRequest(text) || explanation.test(text) || prohibitedAction.test(text) ||
+      /(?:不要|不用|无需|禁止|别).{0,8}(?:命令|脚本|终端|python|node)|(?:本地|附件|工作区|当前项目|当前仓库)|\bno (?:commands|scripts)\b/i.test(text)) return false;
+  if (/(?:读取|运行|执行|修改|写入|删除|编辑|创建|打开).{0,32}(?:[\w-]+\.(?:[cm]?[jt]s|py|ps1|json|csv|txt|md)\b|文件夹|目录)/i.test(text)) return false;
+  return /(?:执行|运行|调用|使用|用|run|execute|use)\s*(?:一下|命令|脚本|powershell\s+)?\s*[\x60"']?(?:python3?|node(?:\.js)?|get-date|get-timezone)\b/i.test(text)
+    || /(?:调研|调查|查证|核实|联网|搜索|检索|research)/i.test(text) &&
+       /最近|近期|最新|周榜|热门|报告|汇总|整理|对比|比较|来源|pdf|recent|report/i.test(text);
+}
+
 export function wantsConversationCommands(message: string, history: ChatMessage[], { inProject = false } = {}): boolean {
   const text = message.trim();
   if (textOnlyRequest(text)) return false;

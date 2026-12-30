@@ -22,6 +22,7 @@ export function stepNote(content: string, name: string, previous: string[], maxL
   const actions: Record<string, string> = {
     web_search: previous.length ? '我会继续查找相关来源。' : '我会先查找相关来源，再核对原文。',
     fetch_url: '我会查看原文，核对其中的关键信息。',
+    run_project_command: '我会在隔离环境中处理数据。',
     generate_pdf: '我会把内容整理成 PDF。',
     generate_pptx: '我会把内容整理成演示文稿。',
     write_file: '我会把整理好的内容写入文件。', read_file: '我会先查看文件内容。',

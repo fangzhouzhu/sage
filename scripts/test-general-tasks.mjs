@@ -357,13 +357,18 @@ test('GitHub daily reads ordered cards before the language menus can exhaust the
     const item = collect(page.slice(0, 10000), strategy)
     assert.deepEqual([...item.rankedRepos], dailyCards.map((_, i) => 'demo/repo-' + (i + 1)))
   }
+  const weekly = 'https://github.com/trending?since=weekly'
+  assert.match(await dailyPage(dailyCards, 4000, weekly), /^网页抓取失败/)
+  const week = await dailyPage(dailyCards.map(card => card.replaceAll('today', 'this week')), 4000, weekly)
+  assert.match(week, /GitHub Trending 周榜[\s\S]*\+42 this week/)
+  assert.ok(evaluate(strategy, [collect(week, strategy)]).length)
   const short = await dailyPage(dailyCards, 500)
   assert.match(short, /内容已截断/)
   assert.ok(evaluate(strategy, [collect(short, strategy)]).length)
   for (const cards of [[], [dailyCards[0], dailyCards[0]], [dailyCards[0], '<article class="Box-row">broken</article>', dailyCards[2]]]) {
     assert.match(await dailyPage(cards), /^网页抓取失败/)
   }
-  for (const url of ['https://github.com.evil.invalid/trending', 'https://github.com/trending?since=weekly', 'https://github.com/trending/go']) {
+  for (const url of ['https://github.com.evil.invalid/trending', 'https://github.com/trending?since=weekly&since=daily', 'https://github.com/trending/go']) {
     assert.match(await dailyPage(dailyCards, 4000, url), /Language: Any/)
   }
 })

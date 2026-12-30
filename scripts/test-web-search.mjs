@@ -195,4 +195,9 @@ test('GitHub release discovery limits requests to indexed repositories and verif
   assert.deepEqual(paths, ['api.github.com/search/repositories', 'api.github.com/repos/One/NewTool/releases', 'api.github.com/repos/Two/NextTool/releases'])
   assert.match(result, /1\. One\/NewTool · v3[\s\S]*2\. Two\/NextTool · v1[\s\S]*3\. One\/NewTool · v2/)
   assert.doesNotMatch(result, /old|unrelated/)
+  paths.length = 0
+  const exact = await search('site:github.com/One/NewTool/releases after:2026-12-27 before:2026-12-30')
+  assert.deepEqual(paths, ['api.github.com/repos/One/NewTool/releases'])
+  assert.match(exact, /One\/NewTool · v3/)
+  assert.doesNotMatch(exact, /old|unrelated/)
 })
